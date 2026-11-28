@@ -15,8 +15,11 @@
 // (with SECOND_SESSION), the spend ledger, and
 // deleting the chat. Once, with SECOND_SESSION: in reviewed mode the second member's Character waits and the admin
 // approves it, stars it into a list, reports it and removes it from the report, its publisher reading why.
-// `--search` adds web search to the library question and a web search turn (on OpenRouter each costs about $0.02).
+// `--search` adds web search to the library question and a web search turn per search provider: each whose key is in
+// TAVILY_API_KEY, EXA_API_KEY or PERPLEXITY_API_KEY (run with `--env-file=.env.dev`), else the one an admin chose;
+// each search costs about $0.005 to $0.008, and the run puts the admin's search settings back.
 // The test files come from `scripts/smoke-files.ts` (macOS makes them; elsewhere `--wav`, `--image`, `--pdf`).
+import { SEARCH_PROVIDERS, type SearchProviderId } from '../shared/utils/search'
 import { IMAGE_WORD, makeSmokeFiles, PDF_WORD, SENTENCE } from './smoke-files'
 import { api, BASE, cookieHeader, csrf, signIn, turn, type Turn } from './smoke-client'
 
@@ -34,7 +37,7 @@ async function step(name: string, run: () => Promise<string>) {
 const summary = (t: Turn) => `${JSON.stringify(t.text.trim().slice(0, 100))} (${[t.metadata?.model, t.metadata?.provider, typeof t.metadata?.costUsd === 'number' ? `$${(t.metadata.costUsd as number).toFixed(6)}` : 'cost unknown'].filter(Boolean).join(', ')})`
 
 type PlatformId = 'openrouter' | 'deepseek'
-interface Settings { inferencePlatform: PlatformId | null, platforms: Record<PlatformId, { hasKey: boolean, defaultModel?: string, sttModel?: string }> }
+interface Settings { inferencePlatform: PlatformId | null, platforms: Record<PlatformId, { hasKey: boolean, defaultModel?: string, sttModel?: string }>, webSearch: { provider: SearchProviderId | null, hasKey: Record<SearchProviderId, boolean> } }
 interface Catalog { platform: { id: PlatformId } | null, defaultModel: string | null, models: { id: string, inputModalities: string[], webSearch: boolean }[], images: { available: boolean, reason: string | null } }
 
 const files = makeSmokeFiles()
@@ -44,6 +47,19 @@ const settings = await api<Settings>('GET', '/admin/settings')
 const original = settings.inferencePlatform
 const platforms = (['openrouter', 'deepseek'] as const).filter(id => settings.platforms[id].hasKey)
 console.log(`${BASE}: instance keys for ${platforms.join(', ') || 'no platform'}; active: ${original ?? 'none'}`)
+
+// With --search: each search provider whose key is in the environment, else the one an admin chose. A key the run
+// adds (for a provider without an instance key) is removed after; an admin's key is never replaced.
+const SEARCH_KEYS: Record<SearchProviderId, string | undefined> = { tavily: process.env.TAVILY_API_KEY, exa: process.env.EXA_API_KEY, perplexity: process.env.PERPLEXITY_API_KEY }
+const searchProviders = SEARCH_PROVIDERS.filter(id => SEARCH_KEYS[id])
+if (!searchProviders.length && settings.webSearch.provider) searchProviders.push(settings.webSearch.provider)
+const addedSearchKeys: SearchProviderId[] = []
+async function useSearchProvider(provider: SearchProviderId) {
+	const add = !settings.webSearch.hasKey[provider] && !addedSearchKeys.includes(provider) ? SEARCH_KEYS[provider] : undefined
+	await api('PATCH', '/admin/settings', { webSearch: { provider, ...(add && { keys: { [provider]: add } }) } })
+	if (add) addedSearchKeys.push(provider)
+}
+if (process.argv.includes('--search')) console.log(`web search: ${searchProviders.join(', ') || 'no provider (set TAVILY_API_KEY, EXA_API_KEY or PERPLEXITY_API_KEY, or choose one in the admin settings)'}`)
 if (!platforms.length) {
 	// Nothing ran, so nothing passed.
 	console.error('No platform has an instance key. Add one under /admin/settings (or PATCH /api/v1/admin/settings), then run again.')
@@ -51,6 +67,8 @@ if (!platforms.length) {
 }
 
 try {
+	// With --search, chosen before the platforms run, so the library question already searches.
+	if (process.argv.includes('--search') && searchProviders[0]) await useSearchProvider(searchProviders[0])
 	for (const platform of platforms) {
 		console.log(`\n=== ${platform}`)
 		await api('PATCH', '/admin/settings', { inferencePlatform: platform })
@@ -157,8 +175,8 @@ try {
 				const tools = lastAnswer.tools.join(', ') || 'none'
 				if (!lastAnswer.tools.some(name => name === 'list_files' || name === 'search_files') || !lastAnswer.tools.includes('read_file')) throw new Error(`tools called: ${tools}; ${summary(lastAnswer)}`)
 				if (!lastAnswer.text.includes(codename)) throw new Error(`no ${codename} after ${tools}: ${summary(lastAnswer)}`)
-				if (search && !lastAnswer.sources.length) throw new Error(`no web sources after ${tools}: ${summary(lastAnswer)}`)
-				return `${tools}; ${summary(lastAnswer)}${search ? `, ${lastAnswer.sources.length} sources` : ''}`
+				if (search && !lastAnswer.pages.length) throw new Error(`no web search after ${tools}: ${summary(lastAnswer)}`)
+				return `${tools}; ${summary(lastAnswer)}${search ? `, ${lastAnswer.pages.length} pages found` : ''}`
 			}
 			finally {
 				await api('DELETE', `/libraries/${library.id}`)
@@ -282,12 +300,19 @@ try {
 		})
 
 		if (process.argv.includes('--search')) {
-			await step('web search', async () => {
-				if (!model.webSearch) return 'skipped: no web search for this model'
-				await api('PATCH', `/chats/${chatId}`, { settings: { webSearch: true } })
-				lastAnswer = await turn(chatId, laneId, { trigger: 'submit-message', message: { id: crypto.randomUUID(), role: 'user', parts: [{ type: 'text', text: 'What is the latest Nuxt release? One sentence, with a source.' }] } })
-				return `${summary(lastAnswer)}, ${lastAnswer.sources.length} sources`
-			})
+			for (const provider of searchProviders) {
+				await step(`web search (${provider})`, async () => {
+					await useSearchProvider(provider)
+					if (!(await api<Catalog>('GET', '/models')).models.find(entry => entry.id === model.id)?.webSearch) throw new Error(`${model.id} is not offered web search with ${provider} set`)
+					await api('PATCH', `/chats/${chatId}`, { settings: { webSearch: true } })
+					// Only the search knows its first page, so the answer must come from it.
+					lastAnswer = await turn(chatId, laneId, { trigger: 'submit-message', message: { id: crypto.randomUUID(), role: 'user', parts: [{ type: 'text', text: 'Call the web_search tool once with the query "Nuxt framework", then reply with only the web address of the first page it returned.' }] } })
+					const hosts = lastAnswer.pages.map(url => new URL(url).hostname.replace(/^www\./, ''))
+					if (!lastAnswer.tools.includes('web_search') || !hosts.length) throw new Error(`no web search: tools ${lastAnswer.tools.join(', ') || 'none'}; ${summary(lastAnswer)}`)
+					if (!hosts.some(host => lastAnswer.text.toLowerCase().includes(host))) throw new Error(`the answer names none of ${[...new Set(hosts)].join(', ')}: ${summary(lastAnswer)}`)
+					return `${lastAnswer.tools.filter(name => name === 'web_search').length} search(es), ${lastAnswer.pages.length} pages; ${summary(lastAnswer)}`
+				})
+			}
 		}
 
 		await step('the tip check', async () => {
@@ -469,6 +494,10 @@ try {
 finally {
 	await api('PATCH', '/admin/settings', { inferencePlatform: original })
 	console.log(`\nActive platform restored to ${original ?? 'none'}.`)
+	if (addedSearchKeys.length || settings.webSearch.provider !== (await api<Settings>('GET', '/admin/settings')).webSearch.provider) {
+		await api('PATCH', '/admin/settings', { webSearch: { provider: settings.webSearch.provider, keys: Object.fromEntries(addedSearchKeys.map(id => [id, null])) } })
+		console.log(`Web search provider restored to ${settings.webSearch.provider ?? 'none'}${addedSearchKeys.length ? `; the keys added for the run removed (${addedSearchKeys.join(', ')})` : ''}.`)
+	}
 }
 
 console.log(failures ? `${failures} step(s) failed.` : 'All steps passed.')

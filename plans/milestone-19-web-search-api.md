@@ -1,6 +1,6 @@
 # Milestone 19: web search through a search API (Tavily, Exa or Perplexity)
 
-Status: 19.1 and 19.2 built (2026-11-28); 19.3 next. Follows `milestone-18-prompt-and-notes.md`. No migration (section 6).
+Status: milestone 19 built (2026-11-28): 19.1 to 19.3. Follows `milestone-18-prompt-and-notes.md`. No migration (section 6).
 
 Goal: a chat's "Web search" switch works through a search API an admin chooses (Tavily, Exa or Perplexity) for every model that takes tools: the model gets a `web_search` tool, on the instance key or the member's own; each search shows in the answer and is recorded in the spend ledger. The platforms' own search (OpenRouter's `web_search` server tool, DeepSeek's web tools) is no longer used.
 
@@ -59,6 +59,12 @@ Built (19.2):
 - Found on the way: a search refused by the limit showed "The model could not answer. Try again." on its line, as every stream error did; `SearchFailure` keeps its own words.
 
 Check in Chromium (admin, Tavily with the `.env.dev` key): with no provider no model offered web search; with Tavily both DeepSeek models did, `deepseek-v4-pro` included. On DeepSeek, two `deepseek-flash` lanes asked for the newest Nuxt release each searched five times ("Searched the web for “Nuxt latest stable release version”" and on, five pages each as chips: nuxt.com, endoflife.date, Wikipedia…) and answered "Nuxt 4.7 … 23 November 2026", citing the Nuxt blog; the ledger held 10 `search` rows at $0.008 on the instance key. On OpenRouter (380 of 443 models offered it), asked for six searches, each lane made five and its later calls showed "Web search failed: At most 5 searches can be made in one answer."; the answers said Tailwind was left out for that reason; 10 more `search` rows, platform `openrouter`. With the provider set back to none the "+" menu had no "Web search". The settings were put back (DeepSeek, no provider, no key) and both chats deleted.
+
+Built (19.3):
+- `scripts/app-smoke.ts --search`: a "web search (provider)" step per platform for each provider whose key is in `TAVILY_API_KEY`, `EXA_API_KEY` or `PERPLEXITY_API_KEY` (run with `--env-file=.env.dev`), else the provider an admin chose. Each sets the provider (adding the environment's key only where no instance key is set), checks the model is offered web search, and asks: call `web_search` once for "Nuxt framework" and reply with only the address of the first page. It passes when `web_search` ran and the answer names a host from its pages: only the search knows which page came first. The first provider is chosen before the platforms run, so the library question searches beside the file tools. At the end the run puts the admin's provider back and removes the keys it added. `scripts/smoke-client.ts`: a turn's `pages` (the URLs its searches found) in place of `sources`.
+- Found on the way: the first version asked for Nuxt's website, which models name from memory: two answers did not search and one named nuxt.com while its search had not found it. The first OpenRouter library question ran with no provider yet chosen.
+
+Live run (`scripts/app-smoke.ts --search` with a second member, 2026-11-28): all steps passed on both platforms. Each provider's search ran once and the answer was its first page, the same on both platforms: Tavily `https://www.contentful.com/blog/nuxt`, Exa `https://learn.nuxt.com/en/concepts`, Perplexity `https://nuxt.com/?from=shenqiku.cn`. The library question called `list_files`, `web_search` and `read_file` on both and gave the codename with the latest Nuxt release (v4.7.0, 23 November). $0.032 recorded on OpenRouter and $0.031 on DeepSeek, searches included. The provider was put back to none and the three keys removed; the second member was deleted. (The first run, before the question was changed, also failed two steps that do not search: the lorebook town spelled "Quorenna" on OpenRouter and "mango" missed in the image and PDF on DeepSeek; both passed in the second.)
 
 ## 5. Ceilings
 
