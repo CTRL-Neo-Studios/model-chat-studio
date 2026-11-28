@@ -16,6 +16,7 @@ import { deleteStoredFiles, resolveAttachments } from '#server/utils/chat/files'
 import { imageSetup, makeImage } from '#server/utils/chat/images'
 import { imagesForModel, imageTool } from '#server/utils/chat/imageTool'
 import { SEARCH_RESULTS, SearchFailure, webSearchTool } from '#server/utils/chat/webSearchTool'
+import { pagesForModel, webFetchTool, withoutPageText } from '#server/utils/chat/webFetchTool'
 import { searchInference, searchProviders } from '#server/utils/search/providers'
 import { getCatalog, getEndpoints, getPriceOverride, useInference } from '#server/utils/inference'
 import { buildContext, type LoreNoteSent } from '#server/utils/chat/context'
@@ -207,10 +208,10 @@ export default defineEventHandler(async (event) => {
 	// A group speaker reads the shared thread, the others' answers under their names (their images too, if it reads
 	// images); otherwise the lane's own thread. Each user message is under its sender's name in a group, and in a
 	// lane's thread once more than one person writes; the owner's name is `{{user}}`. Images the model drew earlier
-	// come as lines of text, the latest also shown again to a model that reads images.
+	// come as lines of text, the latest also shown again to a model that reads images; pages it read, as one line each.
 	const seesImages = model.inputModalities.includes('image')
 	const names = { ...Object.fromEntries(Object.entries(authors).map(([id, author]) => [id, author.name])), [chat.userId]: identity.names.user }
-	const history = imagesForModel(group ? groupThread(withoutImageExchanges(shownThread(thread, parentId)), { laneId: lane.id, questionId: parentId, userName: identity.names.user, names, seesImages }) : namedSenders(upTo, names), seesImages)
+	const history = pagesForModel(imagesForModel(group ? groupThread(withoutImageExchanges(shownThread(thread, parentId)), { laneId: lane.id, questionId: parentId, userName: identity.names.user, names, seesImages }) : namedSenders(upTo, names), seesImages))
 	// The chat's libraries, then its Character's (those the chat's owner may read): this lane only.
 	const libraries = await laneLibraries(db, owner, (await chatLibraries(db, chatId)).map(({ id, name, lorebook }) => ({ id, name, lorebook })), character?.libraryIds ?? [])
 	// Lorebooks send their notes by keyword and are never offered to the file tools; the other libraries ("shelves")
@@ -273,6 +274,8 @@ export default defineEventHandler(async (event) => {
 					return found.results
 				},
 			}),
+			// Reading pages goes with searching (milestone 20).
+			web_fetch: webFetchTool({ userId: user.id }),
 		}),
 		...(drawing && {
 			generate_image: imageTool({
@@ -342,7 +345,8 @@ export default defineEventHandler(async (event) => {
 				try {
 					const usage = await recordUsage('chat', model.id, steps, price)
 					const stored = metadata(finishReason)
-					const parts = stored.refused ? [{ type: 'text' as const, text: REFUSAL }] : responseMessage.parts
+					// A page read keeps its address and title, not its text (milestone 20).
+					const parts = stored.refused ? [{ type: 'text' as const, text: REFUSAL }] : withoutPageText(responseMessage.parts)
 					// A stopped answer becomes the shown version unless the member chose to keep the earlier one.
 					const keepPrevious = isAborted && userPreferencesSchema.parse(user.preferences).stoppedRegenerate === 'keep-previous'
 					const saved = parts.length > 0
