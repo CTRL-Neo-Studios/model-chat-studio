@@ -15,9 +15,10 @@
 // (with SECOND_SESSION), the spend ledger, and
 // deleting the chat. Once, with SECOND_SESSION: in reviewed mode the second member's Character waits and the admin
 // approves it, stars it into a list, reports it and removes it from the report, its publisher reading why.
-// `--search` adds web search to the library question and a web search turn per search provider: each whose key is in
-// TAVILY_API_KEY, EXA_API_KEY or PERPLEXITY_API_KEY (run with `--env-file=.env.dev`), else the one an admin chose;
-// each search costs about $0.005 to $0.008, and the run puts the admin's search settings back.
+// `--search` adds web search to the library question, a web search turn per search provider (each whose key is in
+// TAVILY_API_KEY, EXA_API_KEY or PERPLEXITY_API_KEY, run with `--env-file=.env.dev`, else the one an admin chose) and
+// a page read with web_fetch; each search costs about $0.005 to $0.008, reading nothing, and the run puts the admin's
+// search settings back.
 // The test files come from `scripts/smoke-files.ts` (macOS makes them; elsewhere `--wav`, `--image`, `--pdf`).
 import { SEARCH_PROVIDERS, type SearchProviderId } from '../shared/utils/search'
 import { IMAGE_WORD, makeSmokeFiles, PDF_WORD, SENTENCE } from './smoke-files'
@@ -318,6 +319,15 @@ try {
 					return `${lastAnswer.tools.filter(name => name === 'web_search').length} search(es), ${lastAnswer.pages.length} pages; ${summary(lastAnswer)}`
 				})
 			}
+			// Reading comes with web search: the last provider is still chosen. Models know example.com's title, so the
+			// step needs the read itself, then the title.
+			await step('web fetch', async () => {
+				if (!searchProviders.length) return 'skipped: no search provider (reading pages comes with web search)'
+				lastAnswer = await turn(chatId, laneId, { trigger: 'submit-message', message: { id: crypto.randomUUID(), role: 'user', parts: [{ type: 'text', text: 'Call the web_fetch tool once on https://example.com, then reply with only the page\'s title.' }] } })
+				if (!lastAnswer.tools.includes('web_fetch')) throw new Error(`no page read: tools ${lastAnswer.tools.join(', ') || 'none'}; ${summary(lastAnswer)}`)
+				if (!/example domain/i.test(lastAnswer.text)) throw new Error(`no "Example Domain" after reading: ${summary(lastAnswer)}`)
+				return `read https://example.com; ${summary(lastAnswer)}`
+			})
 		}
 
 		await step('the tip check', async () => {
