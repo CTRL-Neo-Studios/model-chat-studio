@@ -20,8 +20,6 @@ export interface CatalogModel {
 	inputModalities: string[]
 	/** What the model can produce, e.g. `text`, `image`. */
 	outputModalities: string[]
-	/** Whether the web search toggle applies to this model. */
-	webSearch: boolean
 	supportedParameters: string[]
 	/** `null`: no reasoning control. Non-null with empty `reasoningLevels`: an on/off toggle only. */
 	reasoning: { mandatory: boolean, defaultEnabled: boolean } | null
@@ -54,7 +52,8 @@ export interface CatalogEndpoint {
 	pricing: Pricing | null
 }
 
-export interface TurnInput extends ModelParams, ChatSettings {
+// Web search is the app's own tool now (milestone 19), not the platform's: the chat's switch does not reach it.
+export interface TurnInput extends ModelParams, Omit<ChatSettings, 'webSearch'> {
 	apiKey: string
 	model: string
 	userId: string
@@ -68,8 +67,6 @@ export interface TurnInput extends ModelParams, ChatSettings {
 export interface PreparedTurn {
 	model: LanguageModel
 	tools: ToolSet
-	/** `false` when the platform refuses the app's own tools (chart, file tools) in this turn. */
-	appTools?: false
 	providerOptions: SharedV4ProviderOptions
 	temperature?: number
 	topP?: number

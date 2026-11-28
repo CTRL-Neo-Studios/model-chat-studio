@@ -9,7 +9,8 @@ function sourceToInlineMdc(url: string): string {
 
 /**
  * Joins adjacent text parts and turns each citation into an inline link after the text it follows.
- * Both platforms send citations as `source-url` parts; OpenRouter repeats URLs, so each URL shows once.
+ * Earlier answers (the platforms' own web search, before milestone 19) carry citations as `source-url` parts; OpenRouter
+ * repeated URLs, so each URL shows once.
  */
 export function getMergedParts(parts: UIMessage['parts']): UIMessage['parts'] {
 	const result: UIMessage['parts'] = []

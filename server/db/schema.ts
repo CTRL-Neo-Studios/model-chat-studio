@@ -400,7 +400,8 @@ export const usageEvent = pgTable("usageEvent", {
 	id: uuid().primaryKey().defaultRandom(),
 	userId: uuid().notNull().references(() => user.id, { onDelete: "cascade" }),
 	chatId: uuid().references(() => chat.id, { onDelete: "set null" }),
-	kind: text({ enum: ["chat", "title", "stt", "tts", "image", "parse", "compact", "decision"] }).notNull(),
+	/** `search`: one web search; `model` is the search provider (milestone 19). */
+	kind: text({ enum: ["chat", "title", "stt", "tts", "image", "parse", "compact", "decision", "search"] }).notNull(),
 	platform: text({ enum: inferencePlatforms }).notNull(),
 	model: text(),
 	provider: text(),

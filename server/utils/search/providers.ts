@@ -1,5 +1,9 @@
 import { createError } from 'nuxt/server'
+import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
+import * as tables from '../../db/schema'
+import { openSecret } from '../core/secrets'
+import { type Db, getSetting } from '../core/settings'
 // Relative, not `#shared`, so this module also loads in `bun test`.
 import { SEARCH_PROVIDER_INFO, type SearchProviderId } from '../../../shared/utils/search'
 
@@ -136,4 +140,17 @@ export async function assertSearchKey(provider: SearchProviderId, apiKey: string
 		throw createError({ status: 502, statusText: error instanceof SearchError ? error.message : `Could not reach ${name} to check the key` })
 	})
 	if (!accepted) throw createError({ status: 400, statusText: `${name} rejected this API key` })
+}
+
+/**
+ * The chosen provider and the key to use for this member: their own key for it, else the instance key. `null` without
+ * a provider or either key.
+ */
+export async function searchInference(db: Db, userId: string) {
+	const { provider, keys } = await getSetting(db, 'webSearch')
+	if (!provider) return null
+	const [own] = await db.select({ ciphertext: tables.userApiKey.ciphertext }).from(tables.userApiKey)
+		.where(and(eq(tables.userApiKey.userId, userId), eq(tables.userApiKey.platform, provider)))
+	const sealed = own?.ciphertext ?? keys[provider]
+	return sealed ? { provider, apiKey: await openSecret(sealed), byok: !!own } : null
 }

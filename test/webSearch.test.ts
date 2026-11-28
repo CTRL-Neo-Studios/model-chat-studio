@@ -1,5 +1,10 @@
 import { afterEach, expect, test } from 'bun:test'
-import { searchProviders } from '../server/utils/search/providers'
+import { searchInference, searchProviders } from '../server/utils/search/providers'
+import { MAX_SEARCHES_PER_ANSWER, SEARCHES_PER_MINUTE, type WebSearchOutput, webSearchTool } from '../server/utils/chat/webSearchTool'
+import * as schema from '../server/db/schema'
+import { sealSecret } from '../server/utils/core/secrets'
+import { setSetting } from '../server/utils/core/settings'
+import { createTestDb } from './db'
 
 const realFetch = globalThis.fetch
 afterEach(() => {
@@ -71,4 +76,41 @@ test('failures in plain words; a key check is false only for a rejected key', as
 	const calls = stubFetch(200, { key: { usage: 3 } })
 	expect(await searchProviders.tavily.checkKey('good')).toBe(true)
 	expect(calls[0]).toMatchObject({ url: 'https://api.tavily.com/usage', method: 'GET' })
+})
+
+test('the key for a member: none without a provider; their own for it, else the instance\'s', async () => {
+	const db = await createTestDb()
+	const [alice, bob] = await db.insert(schema.user).values([{ githubId: 1, username: 'alice' }, { githubId: 2, username: 'bob' }]).returning()
+	await db.insert(schema.userApiKey).values({ userId: alice!.id, platform: 'tavily', ciphertext: await sealSecret('alice-tavily') })
+	expect(await searchInference(db, alice!.id)).toBeNull()
+
+	await setSetting(db, 'webSearch', { provider: 'tavily', keys: { tavily: await sealSecret('instance-tavily') } })
+	expect(await searchInference(db, alice!.id)).toEqual({ provider: 'tavily', apiKey: 'alice-tavily', byok: true })
+	expect(await searchInference(db, bob!.id)).toEqual({ provider: 'tavily', apiKey: 'instance-tavily', byok: false })
+	// Exa chosen, with no instance key for it: Alice's Tavily key does not count.
+	await setSetting(db, 'webSearch', { provider: 'exa', keys: { tavily: await sealSecret('instance-tavily') } })
+	expect(await searchInference(db, alice!.id)).toBeNull()
+})
+
+const call = (search: ReturnType<typeof webSearchTool>, query: string) => search.execute!({ query }, { toolCallId: query, messages: [] }) as Promise<WebSearchOutput>
+const page = { title: 'Nuxt 4', url: 'https://nuxt.com', content: 'Out now.', published: '2025-07-15' }
+
+test('the tool: five searches in an answer, twenty a minute; failures reach the model; pages numbered for it', async () => {
+	const userId = crypto.randomUUID()
+	let ran = 0
+	const answer = () => webSearchTool({ userId, search: async () => (ran++, [page]) })
+	const first = answer()
+	for (let index = 0; index < MAX_SEARCHES_PER_ANSWER; index++) expect((await call(first, `q${index}`)).results).toEqual([page])
+	await expect(call(first, 'one more')).rejects.toThrow('At most 5 searches can be made in one answer.')
+	// Across answers the member's minute runs out at twenty.
+	for (const next of [answer(), answer(), answer()]) for (let index = 0; index < 5; index++) await call(next, `r${index}`)
+	expect(ran).toBe(SEARCHES_PER_MINUTE)
+	await expect(call(answer(), 'twenty-first')).rejects.toThrow('Too many searches')
+
+	const failing = webSearchTool({ userId: crypto.randomUUID(), search: async () => { throw new Error('Tavily rejected the search key') } })
+	await expect(call(failing, 'q')).rejects.toThrow('Tavily rejected the search key')
+
+	const toModel = (output: WebSearchOutput) => first.toModelOutput!({ toolCallId: 't', input: { query: output.query }, output })
+	expect(toModel({ query: 'nuxt', results: [page, { ...page, url: 'https://b.dev', published: null }] })).toEqual({ type: 'text', value: '[1] Nuxt 4\nhttps://nuxt.com (2025-07-15)\nOut now.\n\n[2] Nuxt 4\nhttps://b.dev\nOut now.' })
+	expect(toModel({ query: 'nothing', results: [] })).toEqual({ type: 'text', value: 'No results.' })
 })

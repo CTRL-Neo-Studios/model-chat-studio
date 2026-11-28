@@ -19,11 +19,9 @@ const webSearch = defineModel<boolean | undefined>('webSearch')
 const images = defineModel<boolean | undefined>('images')
 
 // Images are drawn on OpenRouter whichever platform answers; the switch says why when it cannot.
-const { images: imagesState, platform } = useModels()
+const { images: imagesState } = useModels()
 const imagesNote = computed(() => {
 	if (!imagesState.value.available) return imagesState.value.reason ?? undefined
-	// DeepSeek takes no app tools next to web search with thinking off (milestone 4).
-	if (platform.value?.id === 'deepseek' && webSearch.value) return 'With web search on, DeepSeek models draw only while thinking is on.'
 	return 'The model draws when you ask for a picture.'
 })
 

@@ -6,8 +6,8 @@
 // With both keys it also continues the OpenRouter conversation on DeepSeek (`--reverse`: DeepSeek first), to check
 // that history written by one platform replays on the other. Override models with OPENROUTER_MODEL / DEEPSEEK_MODEL.
 //
-// Every turn also declares a function tool, as chat turns will (the chart tool). DeepSeek's docs leave open
-// whether one can sit beside its web tools; a 400 here means it cannot.
+// Every turn also declares a function tool, as chat turns do (the chart tool). Web search is the app's own tool
+// (milestone 19), so the platforms are asked for none.
 import { type ModelMessage, streamText, tool } from 'ai'
 import { z } from 'zod'
 import { deepseekPlatform } from '../server/utils/inference/deepseek'
@@ -68,19 +68,16 @@ function reasoningLevelFor(model: CatalogModel | undefined): string | undefined 
 async function turn(platform: InferencePlatform, apiKey: string, model: string, reasoningLevel: string | undefined, messages: ModelMessage[], providers?: string[]) {
 	const prepared = platform.prepare({
 		apiKey, model, providers, userId: 'smoke-test', firstTurn: messages.length === 1, safetyCheck: false,
-		reasoningLevel, webSearch: true, maxOutputTokens: 800,
+		reasoningLevel, maxOutputTokens: 800,
 	})
 	console.log('  reasoning level:', reasoningLevel)
 	const result = streamText({ ...prepared, tools: { ...prepared.tools, chart }, messages, maxRetries: 0 })
 	const kinds = new Map<string, number>()
-	const sources: string[] = []
 	for await (const part of result.fullStream) {
 		kinds.set(part.type, (kinds.get(part.type) ?? 0) + 1)
-		if (part.type === 'source' && part.sourceType === 'url') sources.push(part.url)
 		if (part.type === 'error') throw part.error
 	}
 	console.log('  parts:', Object.fromEntries(kinds))
-	console.log('  sources:', sources)
 	const steps = await result.steps
 	console.log('  finish:', await result.finishReason, '| per step:', steps.map(step => step.finishReason), '| warnings:', steps.flatMap(step => step.warnings ?? []))
 	console.log('  text:', (await result.text).replace(/\s+/g, ' '))
@@ -109,7 +106,7 @@ for (const { platform, apiKey, model } of runs) {
 		console.log('  routing to:', providers)
 	}
 
-	const question: ModelMessage = { role: 'user', content: 'In one sentence, what did the most recent Nuxt release add? Cite a source.' }
+	const question: ModelMessage = { role: 'user', content: 'In one sentence, what is Nuxt?' }
 	const answer = await turn(platform, apiKey, model, reasoningLevelFor(entry), history ? [...history, question] : [question], providers)
 	history = [...(history ?? [question]), ...answer]
 	if (runs.length > 1 && platform !== runs.at(-1)!.platform) console.log('  (the next platform continues this conversation)')

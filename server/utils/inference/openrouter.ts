@@ -1,5 +1,4 @@
 import { createOpenRouter } from '@openrouter/ai-sdk-provider'
-import type { ToolSet } from 'ai'
 import { z } from 'zod'
 import type { CatalogEndpoint, CatalogModel, InferencePlatform, Pricing } from './types'
 import { sumTokens } from './usage'
@@ -57,8 +56,6 @@ export function toOpenRouterModel(model: OpenRouterModel): CatalogModel {
 		// `file` (PDFs) for every model: OpenRouter's file-parser plugin turns PDFs into text when the model cannot read them.
 		inputModalities: [...model.architecture.input_modalities.filter(m => m === 'text' || m === 'image'), 'file'],
 		outputModalities: model.architecture.output_modalities,
-		// The `openrouter:web_search` server tool goes through tool calling.
-		webSearch: model.supported_parameters.includes('tools'),
 		supportedParameters: model.supported_parameters,
 		reasoning: reasoning ? { mandatory: !!reasoning.mandatory, defaultEnabled: !!reasoning.default_enabled } : null,
 		// Per OpenRouter: `supported_efforts` null means every effort, omitted means only on/off.
@@ -216,7 +213,6 @@ export const openrouterPlatform: InferencePlatform = {
 			maxOutputTokens: null,
 			inputModalities: model.architecture.input_modalities.filter(modality => modality === 'text' || modality === 'image'),
 			outputModalities: ['image'],
-			webSearch: false,
 			supportedParameters: Object.keys(model.supported_parameters ?? {}),
 			reasoning: null,
 			reasoningLevels: [],
@@ -240,12 +236,10 @@ export const openrouterPlatform: InferencePlatform = {
 			...(input.providerSort && { sort: input.providerSort }),
 			...(input.zdr && { zdr: true }),
 		}
-		// Options must stay unset: the helper flattens them, while OpenRouter expects them under `parameters`.
-		const tools: ToolSet = input.webSearch ? { web_search: openrouter.tools.webSearch({}) } : {}
 		return {
 			// PDFs are parsed with the free `cloudflare-ai` engine; the default `mistral-ocr` is billed per page.
 			model: openrouter.chat(input.model, { plugins: [{ id: 'file-parser', pdf: { engine: 'cloudflare-ai' } }] }),
-			tools,
+			tools: {},
 			providerOptions: {
 				openrouter: {
 					...(Object.keys(provider).length && { provider }),
