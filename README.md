@@ -64,6 +64,8 @@ docker run -p 3000:3000 --env-file .env.prod model-chat-studio
 
 The image holds only `.output/`, so run migrations from a checkout (below).
 
+With web search on, models can read web pages (`web_fetch`). On Node (`Dockerfile`), every connection is pinned to an address checked as public, so a page address cannot reach the server's own network, DNS rebinding included. On Bun (`Dockerfile.bun`) each address is checked before the request instead, which a DNS server answering differently between the check and the connection can get past: prefer the Node image where the container can reach anything private.
+
 On [Dokploy](https://dokploy.com), create an Application from this repository:
 
 - **Build Type:** Dockerfile. **Dockerfile Path:** `Dockerfile` (or `Dockerfile.bun`). **Docker Context Path:** `.`
@@ -79,7 +81,7 @@ The session cookie is `Secure`, so anything other than `localhost` needs HTTPS.
 Against the platforms directly, with API keys:
 
 ```bash
-OPENROUTER_API_KEY=… DEEPSEEK_API_KEY=… bun scripts/inference-smoke.ts        # turns, routing, search, platform switch
+OPENROUTER_API_KEY=… DEEPSEEK_API_KEY=… bun scripts/inference-smoke.ts        # turns, routing, platform switch
 OPENROUTER_API_KEY=… DEEPSEEK_API_KEY=… bun scripts/attachments-smoke.ts     # image, PDF, speech to text
 ```
 
@@ -90,7 +92,7 @@ SESSION=<nuxt-auth-session cookie> BASE_URL=http://localhost:3000 bun scripts/ap
 SESSION=<nuxt-auth-session cookie> BASE_URL=http://localhost:3000 bun scripts/decision-battery.ts [--model typesafe/jev-1.14] [--repeats 3]
 ```
 
-`app-smoke.ts` runs, on each platform with an instance key: a turn, an image and a PDF, a regenerate, two models answering one message, a library note found and read with the file tools, a group round in the order the message asks for (the second speaker given the first one's answer), dictation, the spend ledger, and deleting the chat. `--search` adds web search to the library question and a web search turn (about $0.02 each on OpenRouter). The test files are made with macOS tools; elsewhere pass `--wav`, `--image` and `--pdf`.
+`app-smoke.ts` runs, on each platform with an instance key: a turn, an image and a PDF, a regenerate, two models answering one message, a library note found and read with the file tools, a group round in the order the message asks for (the second speaker given the first one's answer), dictation, the spend ledger, and deleting the chat. `--search` adds web search to the library question, a web search turn per search provider (each whose key is in `TAVILY_API_KEY`, `EXA_API_KEY` or `PERPLEXITY_API_KEY`, else the one an admin chose; run with `--env-file=.env.dev` for the keys) and a page read with `web_fetch`; searches cost $0.005 to $0.008 each, reading nothing, and the run puts the search settings back. The test files are made with macOS tools; elsewhere pass `--wav`, `--image` and `--pdf`.
 
 `decision-battery.ts` asks the decision model who answers spike G's messages, through `POST /chats/:id/speakers`, with two and three participants in both orders; it sets the decision model for the run and puts the setting back, prints every miss, and fails below 95%. It needs an OpenRouter key; a run of 66 calls costs about $0.002 and takes about 5 minutes (the route allows 20 calls a minute).
 

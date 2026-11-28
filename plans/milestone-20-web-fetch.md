@@ -1,6 +1,6 @@
 # Milestone 20: reading web pages (`web_fetch`)
 
-Status: 20.1 built (2026-11-28); 20.2 next. Follows `milestone-19-web-search-api.md`. No migration.
+Status: milestone 20 built (2026-11-28): 20.1 and 20.2. Follows `milestone-19-web-search-api.md`. No migration.
 
 Goal: with a chat's "Web search" on, the model can also read a page by its address (one it found, or one the member wrote): the AI SDK's first-party web fetch tool, behind a guard so a model-chosen address cannot reach the server's private network. Each read shows in the answer; reading costs nothing per call.
 
@@ -43,6 +43,11 @@ Built (20.1):
 - Found on the way: the read's line and chip first showed the address nuxt.com redirects Markdown requests to (`/raw/blog/v4-7.md`); they show the address asked for.
 
 Check in Chromium (admin, Tavily with the `.env.dev` key, the dev server on Node): on DeepSeek, two lanes asked to find the Nuxt 4.7 announcement and quote it each searched twice, read `https://nuxt.com/blog/v4-7` ("Read “https://nuxt.com/blog/v4-7”", a nuxt.com chip) and quoted a sentence ("The biggest thing in this release is that you can now build your Nuxt 4 app with Nitro v3."); the saved reads held no text; asked which page they read, both named it and its address without reading again, on 4.4K–4.7K input tokens against 15K–16K for the answer that held the page. On OpenRouter, both lanes read `https://example.com` ("Read “Example Domain”") and quoted its first sentence. A throwaway server on 127.0.0.1:4557 served "PRIVATE SECRET 7741", which `curl` read through `localtest.me:4557`; asked to read that address, both lanes showed "Could not read http://localtest.me:4557/: The request failed." and the secret was in no answer. The settings were put back (DeepSeek, no provider, no key) and both chats deleted.
+
+Built (20.2):
+- `scripts/app-smoke.ts --search`: a "web fetch" step per platform after the web search steps (the last provider still chosen): call `web_fetch` once on `https://example.com` and reply with only the page's title; it passes when `web_fetch` ran and the answer says "Example Domain" (models know that title, so the read itself is what the step requires). Without a search provider it is skipped. The header and `README.md` describe it; `README.md` also says the Node image has the full guard and the Bun image the weaker one, and no longer lists search under `inference-smoke.ts`.
+
+Live run (`scripts/app-smoke.ts --search` with a second member, 2026-11-28): all steps passed on both platforms. "web fetch" read `https://example.com` and answered "Example Domain" on OpenRouter and on DeepSeek. On OpenRouter the library question searched and then read two pages (`list_files, web_search, read_file, web_fetch, web_fetch`) beside the codename. Each provider's search, Explore, and review, stars and reports passed. $0.033 recorded on OpenRouter and $0.031 on DeepSeek. The provider was put back to none and the three keys removed; the second member was deleted.
 
 ## 5. Ceilings
 
