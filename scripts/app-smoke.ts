@@ -41,8 +41,13 @@ interface Settings { inferencePlatform: PlatformId | null, platforms: Record<Pla
 interface Catalog { platform: { id: PlatformId } | null, defaultModel: string | null, models: { id: string, inputModalities: string[], webSearch: boolean }[], images: { available: boolean, reason: string | null } }
 
 const files = makeSmokeFiles()
-// A second member, for Explore's step: they get what the admin publishes.
-const second = process.env.SECOND_SESSION ? await signIn(process.env.SECOND_SESSION, 'SECOND_SESSION') : null
+// A second member, for Explore's steps: they get what the admin publishes, and their listing waits for review. The
+// admin's own account is no second member (nobody reviews their own listing, so it would go up at once): it counts as none.
+const secondSignIn = process.env.SECOND_SESSION ? await signIn(process.env.SECOND_SESSION, 'SECOND_SESSION') : null
+const memberId = (client: { api: typeof api }) => client.api<{ id: string }>('GET', '/users/me').then(me => me.id)
+const sameMember = !!secondSignIn && await memberId(secondSignIn) === await memberId({ api })
+if (sameMember) console.log('SECOND_SESSION signs in as the same member as SESSION: the steps that need a second member are skipped.')
+const second = sameMember ? null : secondSignIn
 const settings = await api<Settings>('GET', '/admin/settings')
 const original = settings.inferencePlatform
 const platforms = (['openrouter', 'deepseek'] as const).filter(id => settings.platforms[id].hasKey)
