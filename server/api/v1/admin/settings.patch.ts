@@ -4,8 +4,10 @@ import { z } from 'zod'
 import { adminAbilities } from '#shared/abilities/adminAbilities'
 import { authorize } from '#server/utils/core/authorize'
 import { sealSecret } from '#server/utils/core/secrets'
-import { adminSettingsView, getSetting, setSettings, type InferencePlatformId, type PlatformConfig } from '#server/utils/core/settings'
+import { adminSettingsView, getSetting, setSettings, type InferencePlatformId, type PlatformConfig, type SettingValue } from '#server/utils/core/settings'
 import { platformAdapters, platformCapabilities } from '#server/utils/inference'
+import { SEARCH_PROVIDERS, type SearchProviderId } from '#shared/utils/search'
+import { assertSearchKey } from '#server/utils/search/providers'
 
 // For each field: absent leaves it alone, `null` clears it.
 const platformPatch = z.object({
@@ -19,6 +21,8 @@ const platformPatch = z.object({
 	decisionModel: z.string().min(1).nullable(),
 }).partial().strict()
 
+const searchKey = z.string().trim().min(1).nullable()
+
 const bodySchema = z.object({
 	signupMode: z.enum(['invite', 'open', 'closed']),
 	safetyCheck: z.boolean(),
@@ -28,11 +32,16 @@ const bodySchema = z.object({
 	maxRegenerations: z.number().int().min(1).max(1000),
 	maxRetries: z.number().int().min(0).max(10),
 	platforms: z.object({ openrouter: platformPatch, deepseek: platformPatch }).partial().strict(),
+	webSearch: z.object({
+		provider: z.enum(SEARCH_PROVIDERS).nullable(),
+		/** Each provider's new key; `null` removes it. */
+		keys: z.object({ tavily: searchKey, exa: searchKey, perplexity: searchKey }).partial().strict(),
+	}).partial().strict(),
 }).partial().strict()
 
 export default defineEventHandler(async (event) => {
 	await authorize(event, adminAbilities().manageSettings)
-	const { platforms, ...general } = await readValidatedBody(event, bodySchema)
+	const { platforms, webSearch, ...general } = await readValidatedBody(event, bodySchema)
 
 	// Check every new key before writing anything, so a rejected key changes nothing.
 	const configs: Partial<Record<`inference.${InferencePlatformId}`, PlatformConfig>> = {}
@@ -56,7 +65,23 @@ export default defineEventHandler(async (event) => {
 		configs[`inference.${id}`] = config
 	}
 
-	await setSettings(db, { ...general, ...configs })
+	// The search API: the provider (`null` is none) and each provider's key, new ones checked first.
+	let search: SettingValue<'webSearch'> | undefined
+	if (webSearch) {
+		const current = await getSetting(db, 'webSearch')
+		const keys = { ...current.keys }
+		for (const [id, key] of Object.entries(webSearch.keys ?? {}) as [SearchProviderId, string | null][]) {
+			if (key) {
+				await assertSearchKey(id, key)
+				keys[id] = await sealSecret(key)
+			}
+			// `undefined` is left out when the value is stored as JSON.
+			else keys[id] = undefined
+		}
+		search = { provider: webSearch.provider === undefined ? current.provider : webSearch.provider, keys }
+	}
+
+	await setSettings(db, { ...general, ...configs, ...(search && { webSearch: search }) })
 
 	return { ...await adminSettingsView(db), capabilities: platformCapabilities }
 })

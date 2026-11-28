@@ -12,9 +12,11 @@ import { imageSetup } from '#server/utils/chat/images'
 export default defineEventHandler(async (event) => {
 	const [user, { values: settings }] = await Promise.all([useServerAuth().requireUser(event), getInstanceSettings(db)])
 	const inference = await useInference(db, user.id)
-	// How many models can answer in one chat; the models menu stops offering more.
+	// How many models can answer in one chat; the models menu stops offering more. The web search provider an admin
+	// chose: members may add their own key for it.
 	const { maxChatModels } = settings
-	if (!inference) return { platform: null, defaultModel: null, maxChatModels, models: [], images: { available: false, reason: 'No model platform is set up yet.' } }
+	const searchProvider = settings.webSearch.provider
+	if (!inference) return { platform: null, defaultModel: null, maxChatModels, searchProvider, models: [], images: { available: false, reason: 'No model platform is set up yet.' } }
 
 	const { id, capabilities } = inference.platform
 	const drawing = await imageSetup(db, user.id)
@@ -23,6 +25,7 @@ export default defineEventHandler(async (event) => {
 		platform: { id, capabilities, safetyCheck: capabilities.safetyCheck && settings.safetyCheck },
 		defaultModel: inference.config.defaultModel ?? null,
 		maxChatModels,
+		searchProvider,
 		models: await getCatalog(db, inference),
 		images: drawing
 			? { available: true, reason: null }
