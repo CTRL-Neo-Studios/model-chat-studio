@@ -26,6 +26,31 @@ function fileToolLine(name: string, input: unknown) {
 	return value('folder') ? `${FILE_TOOL_LABELS.list_files} in ${value('folder')}` : FILE_TOOL_LABELS.list_files
 }
 
+/** What a web search stored: the pages it found (milestone 19). */
+interface WebSearchFound { results: { title: string, url: string }[] }
+/** "Searched the web for “query”", while it runs "Searching…", or why it failed. */
+function webSearchLine(part: { state: string, input?: unknown, errorText?: string }) {
+	const query = typeof part.input === 'object' && part.input !== null && 'query' in part.input ? String(part.input.query) : ''
+	if (part.state === 'output-error') return `Web search failed: ${part.errorText ?? 'unknown error'}`
+	return `${part.state === 'output-available' ? 'Searched' : 'Searching'} the web for “${query}”`
+}
+
+/** What a page read stored (milestone 20): the page, or why it could not be read. */
+type WebRead = { type: 'document', url: string, finalUrl: string, title?: string } | { type: 'error', url: string, message: string }
+/** The page a finished read found, if it found one. */
+function pageRead(part: { state: string, output?: unknown }) {
+	const read = part.state === 'output-available' ? part.output as WebRead : undefined
+	return read?.type === 'document' ? read : null
+}
+/** "Read “title”", while it runs "Reading <address>", or why it could not be read. */
+function webFetchLine(part: { state: string, input?: unknown, output?: unknown, errorText?: string }) {
+	const url = typeof part.input === 'object' && part.input !== null && 'url' in part.input ? String(part.input.url) : ''
+	if (part.state === 'output-error') return `Could not read ${url}: ${part.errorText ?? 'unknown error'}`
+	if (part.state !== 'output-available') return `Reading ${url}`
+	const page = pageRead(part)
+	return page ? `Read “${page.title || page.url}”` : `Could not read ${url}: ${(part.output as Extract<WebRead, { type: 'error' }>).message}`
+}
+
 const emit = defineEmits<{
 	save: [message: UIMessage, text: string, resend: boolean]
 	cancelEdit: []
@@ -70,6 +95,28 @@ const emit = defineEmits<{
 				v-else-if="isToolUIPart(part) && getToolName(part) === 'generate_image'"
 				:invocation="{ ...(part as { state: string, input?: { prompt?: string }, output?: { fileId: string, url: string, mediaType: string, prompt: string }, errorText?: string }) }"
 			/>
+
+			<!-- A web search: one quiet line, then the pages it found as links (their titles on hover). -->
+			<div v-else-if="isToolUIPart(part) && getToolName(part) === 'web_search'" class="flex flex-col gap-1.5 min-w-0">
+				<p class="flex items-center gap-1.5 text-xs text-muted min-w-0">
+					<UIcon :name="part.state === 'output-error' ? 'i-lucide-circle-alert' : part.state === 'output-available' ? 'i-lucide-globe' : 'i-lucide-loader-circle'" :class="['size-3.5 shrink-0', !part.state.startsWith('output') && 'animate-spin']" />
+					<span class="truncate">{{ webSearchLine(part) }}</span>
+				</p>
+				<div v-if="part.state === 'output-available'" class="flex flex-wrap gap-1">
+					<ChatSourceLink v-for="result in (part.output as WebSearchFound).results" :key="result.url" :url="result.url" :favicon="getFaviconUrl(result.url)" :label="getDomain(result.url)" :title="result.title" />
+				</div>
+			</div>
+
+			<!-- A page read: one quiet line, then the page as a link. -->
+			<div v-else-if="isToolUIPart(part) && getToolName(part) === 'web_fetch'" class="flex flex-col gap-1.5 min-w-0">
+				<p class="flex items-center gap-1.5 text-xs text-muted min-w-0">
+					<UIcon :name="!part.state.startsWith('output') ? 'i-lucide-loader-circle' : pageRead(part) ? 'i-lucide-book-open' : 'i-lucide-circle-alert'" :class="['size-3.5 shrink-0', !part.state.startsWith('output') && 'animate-spin']" />
+					<span class="truncate">{{ webFetchLine(part) }}</span>
+				</p>
+				<div v-if="pageRead(part)" class="flex flex-wrap gap-1">
+					<ChatSourceLink :url="pageRead(part)!.url" :favicon="getFaviconUrl(pageRead(part)!.url)" :label="getDomain(pageRead(part)!.url)" :title="pageRead(part)!.title" />
+				</div>
+			</div>
 
 			<!-- The library file tools: one quiet line per call. -->
 			<p

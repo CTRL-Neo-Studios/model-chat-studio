@@ -93,7 +93,7 @@ const group = 'This is a group chat. You are Engineer.'
 
 test('without the blocks, the user\'s Character follows the instructions and the group paragraph ends them', () => {
 	const context = buildContext({ thread, systemPrompt: 'Be brief.', aboutUser, group, webSearch: true, memoryLength: null })
-	expect(context.instructions.split('\n\n').map(part => part.split('\n')[0])).toEqual(['Be brief.', aboutUser, 'Web search is on in this chat: you can search the web and read pages.', group])
+	expect(context.instructions.split('\n\n').map(part => part.split('\n')[0])).toEqual(['Be brief.', aboutUser, 'Web search is on in this chat: search the web with the web_search tool, and read a page with web_fetch.', group])
 	expect(context.blocks[0]!.label).toBe('System prompt + your Character + group chat')
 })
 

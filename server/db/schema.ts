@@ -23,6 +23,7 @@ import type {UserPreferences} from "../../shared/utils/preferences";
 import type {ProfileBlock} from "../../shared/utils/structureProfile";
 import type {FolderDefaults} from "../../shared/utils/folderDefaults";
 import type {Package, PackageCopies, PackageItems, PackageSource, PackageTexts} from "../../shared/utils/package";
+import {SEARCH_PROVIDERS} from "../../shared/utils/search";
 
 const tsvector = customType<{ data: string }>({ dataType: () => 'tsvector' })
 
@@ -99,7 +100,8 @@ export const modelSetting = pgTable("modelSetting", {
 
 export const userApiKey = pgTable("userApiKey", {
 	userId: uuid().notNull().references(() => user.id, { onDelete: "cascade" }),
-	platform: text({ enum: inferencePlatforms }).notNull(),
+	/** A model platform, or a web search provider (`SEARCH_PROVIDERS`). */
+	platform: text({ enum: [...inferencePlatforms, ...SEARCH_PROVIDERS] }).notNull(),
 	/** First byte of the decoded value is the encryption key version. */
 	ciphertext: text().notNull(),
 
@@ -398,7 +400,8 @@ export const usageEvent = pgTable("usageEvent", {
 	id: uuid().primaryKey().defaultRandom(),
 	userId: uuid().notNull().references(() => user.id, { onDelete: "cascade" }),
 	chatId: uuid().references(() => chat.id, { onDelete: "set null" }),
-	kind: text({ enum: ["chat", "title", "stt", "tts", "image", "parse", "compact", "decision"] }).notNull(),
+	/** `search`: one web search; `model` is the search provider (milestone 19). */
+	kind: text({ enum: ["chat", "title", "stt", "tts", "image", "parse", "compact", "decision", "search"] }).notNull(),
 	platform: text({ enum: inferencePlatforms }).notNull(),
 	model: text(),
 	provider: text(),

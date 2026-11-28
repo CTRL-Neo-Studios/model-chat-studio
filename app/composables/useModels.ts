@@ -10,6 +10,8 @@ export function useModels() {
 	const maxChatModels = computed(() => data.value?.maxChatModels ?? 4)
 	/** Whether a chat's "Images" switch can draw, and if not, why. */
 	const images = computed(() => data.value?.images ?? { available: false, reason: null })
+	/** The web search provider an admin chose, if any. */
+	const searchProvider = computed(() => data.value?.searchProvider ?? null)
 
 	/** The model a chat uses: its own while still offered, else the platform's default. */
 	function resolveModel(id?: string) {
@@ -17,7 +19,7 @@ export function useModels() {
 			?? models.value.find(model => model.id === data.value?.defaultModel)
 	}
 
-	return { isPending, platform, models, maxChatModels, images, resolveModel }
+	return { isPending, platform, models, maxChatModels, images, searchProvider, resolveModel }
 }
 
 export type CatalogModelView = ReturnType<typeof useModels>['models']['value'][number]

@@ -15,6 +15,9 @@ import { listChatModels } from '#server/utils/chat/lanes'
 import { deleteStoredFiles, resolveAttachments } from '#server/utils/chat/files'
 import { imageSetup, makeImage } from '#server/utils/chat/images'
 import { imagesForModel, imageTool } from '#server/utils/chat/imageTool'
+import { SEARCH_RESULTS, SearchFailure, webSearchTool } from '#server/utils/chat/webSearchTool'
+import { pagesForModel, webFetchTool, withoutPageText } from '#server/utils/chat/webFetchTool'
+import { searchInference, searchProviders } from '#server/utils/search/providers'
 import { getCatalog, getEndpoints, getPriceOverride, useInference } from '#server/utils/inference'
 import { buildContext, type LoreNoteSent } from '#server/utils/chat/context'
 import { expandReferences } from '#server/utils/library/references'
@@ -176,9 +179,14 @@ export default defineEventHandler(async (event) => {
 			})
 		: Promise.resolve(undefined)
 
-	const webSearch = !!chat.settings.webSearch && model.webSearch
+	// Web search: the chat's switch, for a model that takes tools, through the search API an admin chose (milestone 19);
+	// on the instance key only while the member's budget lasts.
+	const takesTools = model.supportedParameters.includes('tools')
+	const searchKey = chat.settings.webSearch && takesTools ? await searchInference(db, user.id) : null
+	const search = searchKey && (searchKey.byok || budget.budgetUsd === null || budget.spentUsd < budget.budgetUsd) ? searchKey : null
+	const webSearch = !!search
 	const prepared = platform.prepare({
-		...params, apiKey, model: model.id, providers, reasoningLevel, webSearch,
+		...params, apiKey, model: model.id, providers, reasoningLevel,
 		userId: user.id, firstTurn, safetyCheck,
 	})
 	// Who the lane is (its Character, else its own name and prompt) and who the user is, with `{{char}}` and `{{user}}` filled.
@@ -200,18 +208,18 @@ export default defineEventHandler(async (event) => {
 	// A group speaker reads the shared thread, the others' answers under their names (their images too, if it reads
 	// images); otherwise the lane's own thread. Each user message is under its sender's name in a group, and in a
 	// lane's thread once more than one person writes; the owner's name is `{{user}}`. Images the model drew earlier
-	// come as lines of text, the latest also shown again to a model that reads images.
+	// come as lines of text, the latest also shown again to a model that reads images; pages it read, as one line each.
 	const seesImages = model.inputModalities.includes('image')
 	const names = { ...Object.fromEntries(Object.entries(authors).map(([id, author]) => [id, author.name])), [chat.userId]: identity.names.user }
-	const history = imagesForModel(group ? groupThread(withoutImageExchanges(shownThread(thread, parentId)), { laneId: lane.id, questionId: parentId, userName: identity.names.user, names, seesImages }) : namedSenders(upTo, names), seesImages)
+	const history = pagesForModel(imagesForModel(group ? groupThread(withoutImageExchanges(shownThread(thread, parentId)), { laneId: lane.id, questionId: parentId, userName: identity.names.user, names, seesImages }) : namedSenders(upTo, names), seesImages))
 	// The chat's libraries, then its Character's (those the chat's owner may read): this lane only.
 	const libraries = await laneLibraries(db, owner, (await chatLibraries(db, chatId)).map(({ id, name, lorebook }) => ({ id, name, lorebook })), character?.libraryIds ?? [])
 	// Lorebooks send their notes by keyword and are never offered to the file tools; the other libraries ("shelves")
 	// are auto-fetched and searched by the tools.
 	const lorebooks = libraries.filter(library => library.lorebook?.on)
 	const shelves = libraries.filter(library => !library.lorebook?.on)
-	// The file tools: with libraries, unless turned off, for models that take tools, where the platform allows app tools.
-	const withFileTools = shelves.length > 0 && chat.settings.fileTools !== false && model.supportedParameters.includes('tools') && prepared.appTools !== false
+	// The file tools: with libraries, unless turned off, for models that take tools.
+	const withFileTools = shelves.length > 0 && chat.settings.fileTools !== false && takesTools
 	// The chat's structure profile wraps the thread in its blocks; its `files` paths are looked up in the libraries.
 	const profile = await findStructureProfile(db, chat.structureProfileId)
 	const profileBlocks = profile?.blocks.map(block => block.kind === 'message' ? { ...block, text: fillPlaceholders(block.text, identity.names) } : block)
@@ -248,27 +256,38 @@ export default defineEventHandler(async (event) => {
 				blocks: placeholder === -1 ? [...referenced.blocks, ...fetched.blocks] : referenced.blocks.toSpliced(placeholder, 1, ...fetched.blocks),
 			}
 		: referenced
-	// Images: with the chat's switch on, an image model set and an OpenRouter key stored, where app tools are allowed.
-	const drawing = chat.settings.images && prepared.appTools !== false && model.supportedParameters.includes('tools') ? await imageSetup(db, user.id) : null
+	// Images: with the chat's switch on, an image model set and an OpenRouter key stored.
+	const drawing = chat.settings.images && takesTools ? await imageSetup(db, user.id) : null
 	/** The images this answer drew: linked to it once it is saved, deleted if it is not. */
 	const drawn: string[] = []
-	const tools: ToolSet = prepared.appTools === false
-		? prepared.tools
-		: {
-				...prepared.tools,
-				chart: chartTool,
-				...(withFileTools && fileTools(db, shelves)),
-				...(drawing && {
-					generate_image: imageTool({
-						userId: user.id,
-						make: async (prompt, aspectRatio) => {
-							const image = await makeImage(db, { user, chatId, prompt, aspectRatio, setup: drawing })
-							drawn.push(image.fileId)
-							return image
-						},
-					}),
-				}),
-			}
+	const tools: ToolSet = {
+		...prepared.tools,
+		chart: chartTool,
+		...(withFileTools && fileTools(db, shelves)),
+		...(search && {
+			web_search: webSearchTool({
+				userId: user.id,
+				// Each search goes in the ledger as it happens, so a stopped answer keeps what it spent.
+				search: async (query) => {
+					const found = await searchProviders[search.provider].search(search.apiKey, query, SEARCH_RESULTS)
+					await db.insert(schema.usageEvent).values({ userId: user.id, chatId, kind: 'search', platform: platform.id, model: search.provider, byok: search.byok, costUsd: found.costUsd })
+					return found.results
+				},
+			}),
+			// Reading pages goes with searching (milestone 20).
+			web_fetch: webFetchTool({ userId: user.id }),
+		}),
+		...(drawing && {
+			generate_image: imageTool({
+				userId: user.id,
+				make: async (prompt, aspectRatio) => {
+					const image = await makeImage(db, { user, chatId, prompt, aspectRatio, setup: drawing })
+					drawn.push(image.fileId)
+					return image
+				},
+			}),
+		}),
+	}
 	const price = await getPriceOverride(db, platform.id, model.id)
 	const modelHistory = await resolveAttachments({ db, inference, model, userId: user.id, chatId, libraryIds: libraries.map(library => library.id) }, context.messages).catch((error) => {
 		console.error('[chat] attachment failed', error)
@@ -315,7 +334,9 @@ export default defineEventHandler(async (event) => {
 			messageMetadata: ({ part }) => part.type === 'start'
 				? { platform: platform.id, model: model.id, lane: laneLabel }
 				: part.type === 'finish' ? metadata(part.finishReason) : undefined,
+			// A failed search is the app's own words (the search line shows them); anything else stays generic.
 			onError: (error) => {
+				if (error instanceof SearchFailure) return error.message
 				console.error('[chat] turn failed', error)
 				return 'The model could not answer. Try again.'
 			},
@@ -324,7 +345,8 @@ export default defineEventHandler(async (event) => {
 				try {
 					const usage = await recordUsage('chat', model.id, steps, price)
 					const stored = metadata(finishReason)
-					const parts = stored.refused ? [{ type: 'text' as const, text: REFUSAL }] : responseMessage.parts
+					// A page read keeps its address and title, not its text (milestone 20).
+					const parts = stored.refused ? [{ type: 'text' as const, text: REFUSAL }] : withoutPageText(responseMessage.parts)
 					// A stopped answer becomes the shown version unless the member chose to keep the earlier one.
 					const keepPrevious = isAborted && userPreferencesSchema.parse(user.preferences).stoppedRegenerate === 'keep-previous'
 					const saved = parts.length > 0

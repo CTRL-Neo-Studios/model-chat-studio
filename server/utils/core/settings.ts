@@ -4,6 +4,7 @@ import { z } from 'zod'
 // Relative, not `hub:db`, so this module also loads in `bun test`.
 import * as tables from '../../db/schema'
 import { EXPLORE_DEFAULTS, exploreSettingsSchema } from '../../../shared/utils/package'
+import { SEARCH_PROVIDERS, type SearchProviderId } from '../../../shared/utils/search'
 
 /** Any Drizzle Postgres database or transaction over this schema: `hub:db` in the app, PGlite in tests. */
 export type Db = PgDatabase<PgQueryResultHKT, typeof tables>
@@ -43,6 +44,11 @@ const settingSchemas = {
 	'inference.openrouter': platformConfigSchema.catch({}),
 	'inference.deepseek': platformConfigSchema.catch({}),
 	explore: exploreSettingsSchema.catch(EXPLORE_DEFAULTS),
+	/** The search API behind every chat's "Web search"; each provider keeps its own instance key, sealed. */
+	webSearch: z.object({
+		provider: z.enum(SEARCH_PROVIDERS).nullable().catch(null),
+		keys: z.object({ tavily: z.string().optional(), exa: z.string().optional(), perplexity: z.string().optional() }).catch({}),
+	}).catch({ provider: null, keys: {} }),
 }
 
 export type SettingKey = keyof typeof settingSchemas
@@ -130,5 +136,6 @@ export async function adminSettingsView(db: Db) {
 		maxRegenerations: values.maxRegenerations,
 		maxRetries: values.maxRetries,
 		platforms,
+		webSearch: { provider: values.webSearch.provider, hasKey: Object.fromEntries(SEARCH_PROVIDERS.map(id => [id, !!values.webSearch.keys[id]])) as Record<SearchProviderId, boolean> },
 	}
 }

@@ -16,7 +16,7 @@ interface DeepSeekModel {
 	effort?: { supported_levels: string[], default_level?: string }
 }
 
-/** Web search, images and PDFs are documented for `deepseek-flash` only. */
+/** PDFs (DeepSeek's file parsing) are documented for `deepseek-flash` only. */
 const CHATBOT_TOOL_MODELS: Record<string, true> = { 'deepseek-flash': true }
 
 /**
@@ -75,8 +75,7 @@ export function toDeepSeekModel(model: DeepSeekModel): CatalogModel {
 			...(CHATBOT_TOOL_MODELS[model.id] ? ['file'] : []),
 		],
 		outputModalities: ['text'],
-		webSearch: !!CHATBOT_TOOL_MODELS[model.id],
-		// The API lists none; DeepSeek ignores temperature and top_p while thinking, searching or reviewing.
+		// The API lists none; DeepSeek ignores temperature and top_p while thinking or reviewing.
 		supportedParameters: ['max_tokens', 'temperature', 'top_p', 'reasoning', 'tools'],
 		reasoning: model.effort ? { mandatory: false, defaultEnabled: true } : null,
 		// `none` turns thinking off; the API does not list it.
@@ -91,25 +90,17 @@ const lastChunkSchema = z.object({
 	choices: z.array(z.object({
 		delta: z.object({
 			title: z.string().optional(),
-			annotations: z.array(z.object({ url_citation: z.object({ url: z.string(), title: z.string().optional() }) })).optional(),
 		}).optional(),
 	})).optional(),
 })
 
-/** DeepSeek's own web tools go with the request when the chat has web search on and the model offers it. */
-function hasWebTools(input: TurnInput) {
-	return !!input.webSearch && !!CHATBOT_TOOL_MODELS[input.model]
-}
-
 /**
  * `@ai-sdk/deepseek` on Chat Completions, plus two pieces of glue:
- * - a `fetch` wrapper that adds DeepSeek's web tools, `title` and `safety_check` to the body, since the
- *   provider drops them when passed as options;
- * - a middleware that turns the last chunk's citations into `source` parts and its title into
- *   `providerMetadata.deepseek.title`.
+ * - a `fetch` wrapper that adds `title` and `safety_check` to the body, since the provider drops them when passed as
+ *   options;
+ * - a middleware that turns the last chunk's title into `providerMetadata.deepseek.title`.
  */
 function deepseekModel(input: TurnInput) {
-	const webSearch = hasWebTools(input)
 	const provider = createDeepSeek({
 		apiKey: input.apiKey,
 		fetch: async (url, init) => {
@@ -117,7 +108,6 @@ function deepseekModel(input: TurnInput) {
 			const body = JSON.parse(init.body)
 			if (input.safetyCheck) body.safety_check = { level: 'high' }
 			if (input.firstTurn) body.title = { enabled: true }
-			if (webSearch) body.tools = [...(body.tools ?? []), { type: 'deepseek_web_search' }, { type: 'deepseek_read_url' }]
 			return fetch(url, { ...init, body: JSON.stringify(body) })
 		},
 	})
@@ -130,7 +120,6 @@ function deepseekModel(input: TurnInput) {
 			wrapStream: async ({ doStream }) => {
 				const { stream, ...rest } = await doStream()
 				let title: string | undefined
-				let citation = 0
 				return {
 					...rest,
 					stream: stream.pipeThrough(new TransformStream<LanguageModelV4StreamPart, LanguageModelV4StreamPart>({
@@ -145,9 +134,6 @@ function deepseekModel(input: TurnInput) {
 							// Raw chunks were only switched on for this; they are not passed on.
 							const delta = lastChunkSchema.safeParse(part.rawValue).data?.choices?.[0]?.delta
 							if (delta?.title) title = delta.title
-							for (const annotation of delta?.annotations ?? []) {
-								controller.enqueue({ type: 'source', sourceType: 'url', id: `citation-${citation++}`, url: annotation.url_citation.url, title: annotation.url_citation.title })
-							}
 						},
 					})),
 				}
@@ -180,9 +166,6 @@ export const deepseekPlatform: InferencePlatform = {
 		return {
 			model: deepseekModel(input),
 			tools: {},
-			// DeepSeek refuses app tools next to its web tools with thinking off (spike A, milestone 4);
-			// thinking is on by default, so only an explicit `none` leaves them out.
-			...(hasWebTools(input) && level === 'none' && { appTools: false as const }),
 			providerOptions: {
 				deepseek: {
 					...(level !== undefined && { thinking: { type: level === 'none' ? 'disabled' : 'enabled' } }),

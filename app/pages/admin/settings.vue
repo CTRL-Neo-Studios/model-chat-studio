@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { SEARCH_PROVIDER_INFO, SEARCH_PROVIDERS, type SearchProviderId } from '#shared/utils/search'
+
 definePageMeta({ minRole: 'admin' })
 useHead({ title: 'Admin settings' })
 
@@ -44,6 +46,9 @@ const platformForms = reactive(Object.fromEntries(platformIds.map(id => [id, { a
 const speechVoices = (id: PlatformId) => (catalogs[id].speech.data.value?.models.find(model => model.id === platformForms[id].speechModel)?.voices ?? []).map(voice => ({ label: voice, value: voice }))
 const safetyCheck = ref(false)
 const limits = reactive({ maxChatModels: 4, maxRegenerations: 50, maxRetries: 5 })
+// The web search API: the provider, and each provider's key (new ones are checked when saved).
+const searchProvider = ref<SearchProviderId | 'none'>('none')
+const searchKeys = reactive<Record<SearchProviderId, string>>({ tavily: '', exa: '', perplexity: '' })
 
 function fill(view: NonNullable<typeof settings.value>) {
 	general.signupMode = view.signupMode
@@ -55,6 +60,8 @@ function fill(view: NonNullable<typeof settings.value>) {
 		const config = view.platforms[id]
 		Object.assign(platformForms[id], { apiKey: '', defaultModel: config.defaultModel ?? '', titleModel: config.titleModel ?? '', sttModel: config.sttModel ?? '', speechModel: config.speechModel ?? '', speechVoice: config.speechVoice ?? '', imageModel: config.imageModel ?? '', decisionModel: config.decisionModel ?? '' })
 	}
+	searchProvider.value = view.webSearch.provider ?? 'none'
+	Object.assign(searchKeys, { tavily: '', exa: '', perplexity: '' })
 }
 // The form fills in once the settings arrive (the page shows skeletons until then); later refreshes leave edits alone.
 const stopFilling = watch(settings, (view) => {
@@ -109,6 +116,20 @@ const platformChoices = computed(() => [
 		description: settings.value?.platforms[id].hasKey ? 'Instance key set.' : 'No instance key: only members with their own key can chat.',
 	})),
 ])
+
+// The web search API's choices and saving; its form state is with the rest above.
+const searchChoices = computed(() => [
+	{ value: 'none', label: 'None', description: 'No web search: the switch is hidden.' },
+	...SEARCH_PROVIDERS.map(id => ({
+		value: id,
+		label: SEARCH_PROVIDER_INFO[id].name,
+		description: settings.value?.webSearch.hasKey[id] ? 'Instance key set.' : 'No instance key: only members with their own key can search.',
+	})),
+])
+function saveSearch() {
+	const keys = Object.fromEntries(SEARCH_PROVIDERS.flatMap(id => searchKeys[id].trim() ? [[id, searchKeys[id].trim()]] : []))
+	return save('search', { webSearch: { provider: searchProvider.value === 'none' ? null : searchProvider.value, keys } })
+}
 </script>
 
 <template>
@@ -272,6 +293,22 @@ const platformChoices = computed(() => [
 
 				<div>
 					<UButton label="Save" :loading="saving === id" @click="savePlatform(id)" />
+				</div>
+			</UPageCard>
+
+			<UPageCard title="Web search" description="A chat's “Web search” searches through this API, for any model that takes tools. Each search is billed by the provider (about $0.005 to $0.008) and counted in the spend ledger; members may add their own key for it. Each provider keeps its own key, so switching back restores it." variant="subtle">
+				<URadioGroup v-model="searchProvider" :items="searchChoices" />
+				<UFormField v-for="id in SEARCH_PROVIDERS" :key="id" :label="`${SEARCH_PROVIDER_INFO[id].name} key`" description="Checked with the provider before it is saved; stored encrypted and never shown again.">
+					<template #hint>
+						<ULink :to="SEARCH_PROVIDER_INFO[id].keys" target="_blank" class="text-xs">Get a key</ULink>
+					</template>
+					<div class="flex gap-2">
+						<UInput v-model="searchKeys[id]" type="password" autocomplete="off" :placeholder="settings.webSearch.hasKey[id] ? 'Replace the key' : 'Paste a key'" :aria-label="`${SEARCH_PROVIDER_INFO[id].name} key`" class="flex-1" />
+						<UButton v-if="settings.webSearch.hasKey[id]" label="Remove key" color="error" variant="soft" @click="save('search', { webSearch: { keys: { [id]: null } } })" />
+					</div>
+				</UFormField>
+				<div>
+					<UButton label="Save" :loading="saving === 'search'" @click="saveSearch" />
 				</div>
 			</UPageCard>
 		</template>

@@ -13,9 +13,10 @@ export interface Turn {
 	messageId?: string
 	metadata?: Record<string, unknown>
 	error?: string
-	sources: string[]
 	/** The tools the model called, by name, in order. */
 	tools: string[]
+	/** The pages its web searches found, in order. */
+	pages: string[]
 }
 
 /**
@@ -57,14 +58,18 @@ export async function signIn(session: string, name: string) {
 			body: JSON.stringify({ ...body, chatModelId }),
 		})
 		if (!response.ok) throw new Error(`turn answered ${response.status}: ${(await response.text()).slice(0, 300)}`)
-		const result: Turn = { text: '', sources: [], tools: [] }
+		const result: Turn = { text: '', tools: [], pages: [] }
+		const searches: Record<string, true> = {}
 		for (const line of (await response.text()).split('\n')) {
 			if (!line.startsWith('data: ') || line === 'data: [DONE]') continue
 			const chunk = JSON.parse(line.slice(6))
 			if (chunk.type === 'start') result.messageId = chunk.messageId
 			if (chunk.type === 'text-delta') result.text += chunk.delta
-			if (chunk.type === 'source-url') result.sources.push(chunk.url)
-			if (chunk.type === 'tool-input-available') result.tools.push(chunk.toolName)
+			if (chunk.type === 'tool-input-available') {
+				result.tools.push(chunk.toolName)
+				if (chunk.toolName === 'web_search') searches[chunk.toolCallId] = true
+			}
+			if (chunk.type === 'tool-output-available' && searches[chunk.toolCallId]) result.pages.push(...(chunk.output?.results ?? []).map((page: { url: string }) => page.url))
 			if (chunk.type === 'error') result.error = chunk.errorText
 			if (chunk.messageMetadata) result.metadata = { ...result.metadata, ...chunk.messageMetadata }
 		}
