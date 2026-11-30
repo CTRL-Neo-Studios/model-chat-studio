@@ -6,7 +6,7 @@ const props = withDefaults(defineProps<{
 	webSearchAvailable: boolean
 	/** Opens the file picker of the prompt. */
 	open: () => void
-	/** The chat's switches (web search, images): its owner's to change; an editor gets only the files item. */
+	/** The chat's switches (web search, images, content editing): its owner's to change; an editor gets only the files item. */
 	switches?: boolean
 }>(), { switches: true })
 
@@ -17,6 +17,9 @@ defineShortcuts({
 const webSearch = defineModel<boolean | undefined>('webSearch')
 /** The chat's "Images" switch. */
 const images = defineModel<boolean | undefined>('images')
+/** The chat's "Content editing" switch, and whether it covers the Characters in this chat (milestone 21). */
+const contentEditing = defineModel<boolean | undefined>('contentEditing')
+const selfEditing = defineModel<boolean | undefined>('selfEditing')
 
 // Images are drawn on OpenRouter whichever platform answers; the switch says why when it cannot.
 const { images: imagesState } = useModels()
@@ -56,6 +59,30 @@ const items = computed<DropdownMenuItem[][]>(() => [[{
 				},
 				onSelect: (e: Event) => e.preventDefault(),
 			},
+			{
+				label: 'Content editing',
+				icon: 'i-lucide-drama',
+				description: 'The model can read your Characters and propose new ones or changes. Nothing changes until you press Apply.',
+				type: 'checkbox' as const,
+				checked: !!contentEditing.value,
+				onUpdateChecked: (checked: boolean) => {
+					contentEditing.value = checked
+				},
+				onSelect: (e: Event) => e.preventDefault(),
+			},
+			...(contentEditing.value
+				? [{
+						label: 'Let Characters change themselves',
+						icon: 'i-lucide-user-pen',
+						description: 'Also the Characters in this chat. Changes show from the next message.',
+						type: 'checkbox' as const,
+						checked: !!selfEditing.value,
+						onUpdateChecked: (checked: boolean) => {
+							selfEditing.value = checked
+						},
+						onSelect: (e: Event) => e.preventDefault(),
+					}]
+				: []),
 		]
 	: []].filter(group => group.length))
 </script>
