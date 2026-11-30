@@ -97,6 +97,23 @@ async function apply() {
 			</p>
 		</div>
 
+		<div v-if="input?.notes?.length" class="flex flex-col gap-2">
+			<p class="text-xs font-medium text-muted">
+				Lorebook notes{{ proposed.lorebook ? (proposed.lorebook.isNew ? `, in a new lorebook “${proposed.lorebook.name}”` : `, in “${proposed.lorebook.name}”`) : '' }}
+			</p>
+			<div v-for="(note, index) in input.notes" :key="`note-${index}`" class="flex flex-col gap-1 rounded-md bg-elevated/50 p-2">
+				<div class="flex flex-wrap items-center gap-1">
+					<span class="text-sm font-medium">{{ note.name }}</span>
+					<UBadge :label="note.id ? 'Changed' : 'New'" color="neutral" variant="outline" size="sm" />
+					<UBadge v-if="note.alwaysSent" label="Always sent" color="neutral" variant="outline" size="sm" />
+					<UBadge v-for="keyword in note.keywords ?? []" :key="keyword" :label="keyword" color="neutral" variant="subtle" size="sm" />
+				</div>
+				<p class="text-sm whitespace-pre-wrap max-h-48 overflow-y-auto">
+					{{ note.content }}
+				</p>
+			</div>
+		</div>
+
 		<div class="flex flex-wrap items-center gap-2">
 			<UButton
 				v-if="appliedId"

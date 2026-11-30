@@ -18,6 +18,7 @@ import { imagesForModel, imageTool } from '#server/utils/chat/imageTool'
 import { SEARCH_RESULTS, SearchFailure, webSearchTool } from '#server/utils/chat/webSearchTool'
 import { pagesForModel, webFetchTool, withoutPageText } from '#server/utils/chat/webFetchTool'
 import { contentTools, withoutCharacterText } from '#server/utils/chat/contentTools'
+import { repairToolCall } from '#server/utils/chat/repairToolCall'
 import { searchInference, searchProviders } from '#server/utils/search/providers'
 import { getCatalog, getEndpoints, getPriceOverride, useInference } from '#server/utils/inference'
 import { buildContext, type LoreNoteSent } from '#server/utils/chat/context'
@@ -268,7 +269,7 @@ export default defineEventHandler(async (event) => {
 		...prepared.tools,
 		chart: chartTool,
 		...(withFileTools && fileTools(db, shelves)),
-		...(contentEditing && contentTools(db, { userId: user.id, protectedIds: chat.settings.selfEditing ? [] : [...lanes.map(entry => entry.characterId), chat.userCharacterId].filter(id => id !== null) })),
+		...(contentEditing && contentTools(db, { user, protectedIds: chat.settings.selfEditing ? [] : [...lanes.map(entry => entry.characterId), chat.userCharacterId].filter(id => id !== null) })),
 		...(search && {
 			web_search: webSearchTool({
 				userId: user.id,
@@ -304,7 +305,9 @@ export default defineEventHandler(async (event) => {
 		tools,
 		instructions: context.instructions,
 		messages: await convertToModelMessages(modelHistory, { tools }),
-		stopWhen: isStepCount(5),
+		// Changing a lorebook note takes up to four calls (list, read, read the note, propose) before the answer's text.
+		stopWhen: isStepCount(contentEditing ? 8 : 5),
+		repairToolCall,
 		// Retries rate limits and server errors until the stream starts.
 		maxRetries,
 		abortSignal: event.req.signal,

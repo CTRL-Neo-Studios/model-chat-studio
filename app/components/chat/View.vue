@@ -119,7 +119,9 @@ provide(characterProposalsKey, {
 		const result = await act<{ characterId: string, parts: UIMessage['parts'] }>(`/api/v1/chats/${chatId}/messages/${messageId}/proposals/${toolCallId}`, { method: 'POST' })
 		if (!result) return null
 		messages.value = messages.value.map(entry => entry.id === messageId ? { ...entry, parts: result.parts } : entry)
+		// A new Character, or one with a new lorebook for its notes.
 		queryCache.invalidateQueries({ key: charactersQuery.key })
+		queryCache.invalidateQueries({ key: librariesQuery.key })
 		return result.characterId
 	},
 })

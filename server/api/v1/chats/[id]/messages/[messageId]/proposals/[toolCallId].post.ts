@@ -9,7 +9,7 @@ export default defineEventHandler(async (event) => {
 	const chat = await requireChat(event, 'manageChat')
 	const user = await useServerAuth().requireUser(event)
 	return await applyProposal(db, {
-		userId: user.id,
+		user,
 		chatId: chat.id,
 		messageId: getRouterParam(event, 'messageId', { decode: true })!,
 		toolCallId: getRouterParam(event, 'toolCallId', { decode: true })!,

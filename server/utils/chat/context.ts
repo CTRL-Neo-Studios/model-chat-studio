@@ -20,9 +20,10 @@ const FILE_TOOLS_INSTRUCTIONS = `This chat has libraries of notes and files atta
 // Added only while "Content editing" is on (milestone 21).
 const CONTENT_EDITING_INSTRUCTIONS = `Content editing is on in this chat: you can read the user's Characters and propose new ones or changes.
 - list_characters shows them; read_character reads one. Read a Character before proposing changes to it.
-- propose_character proposes a new Character (leave out id) or changes to one. Nothing changes until the user presses Create or Apply under your proposal: say it is waiting for them.
+- propose_character proposes a new Character (leave out id) or changes to one, with its lorebook notes: put the fields, edits and notes of one Character in one call. Nothing changes until the user presses Create or Apply under your proposal: say it is waiting for them.
 - For a small change to a long text, use edits (a passage that appears once, and what replaces it) instead of sending the whole field again.
-- A Character's instructions say who it is and how it speaks, with {{char}} for its name and {{user}} for the user's. Greetings are its possible opening messages. Example dialogue is lines starting "{{user}}:" and "{{char}}:". The closing note is a short reminder sent after the conversation on every turn. Creator notes are for people, never sent to a model.`
+- A Character's instructions say who it is and how it speaks, with {{char}} for its name and {{user}} for the user's. Greetings are its possible opening messages. Example dialogue is lines starting "{{user}}:" and "{{char}}:". The closing note is a short reminder sent after the conversation on every turn. Creator notes are for people, never sent to a model.
+- Its lorebook notes are background it knows (places, people, history), each sent only when one of its keywords comes up in the conversation; keep the instructions for who it is, and put details in notes. read_character lists them; read_lorebook_note reads one. Propose notes with notes in propose_character; a changed note's text is replaced whole.`
 
 interface ContextInput {
 	/** The lane's thread up to the message being answered, which is last. */

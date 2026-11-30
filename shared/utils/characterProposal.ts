@@ -2,6 +2,7 @@ import { z } from 'zod'
 // Relative, so this module also loads in `bun test`.
 import { characterFieldsSchema, type CharacterFields } from './character'
 import { LANE_COLORS } from './chat'
+import { entryNameSchema, noteContentSchema, tagsSchema } from './libraryFields'
 
 /** A Character's fields a proposal can set (milestone 21): all but its libraries, which would hand out access. */
 export type ProposedFields = Omit<CharacterFields, 'libraryIds'>
@@ -36,12 +37,20 @@ export const characterProposalSchema = z.object({
 		note: z.string().describe('A short reminder sent after the conversation on every turn.'),
 		creatorNotes: z.string().describe('Shown to people, never sent to a model.'),
 		tags: z.array(z.string()),
-	}).partial().optional().describe('Whole fields to set. A new Character needs at least its name and instructions.'),
+		// Strict: a key that is not a field (DeepSeek put `notes` here) fails the call instead of being dropped unseen.
+	}).partial().strict().optional().describe('Whole fields to set. A new Character needs at least its name and instructions. Lorebook notes go in notes, not here.'),
 	edits: z.array(z.object({
 		field: z.enum(EDITABLE_TEXTS),
 		find: z.string().describe('Text that appears exactly once in the field (for greetings, in one greeting).'),
 		replace: z.string(),
 	})).max(20).optional().describe('Small changes to a long text, instead of sending the whole field again.'),
+	notes: z.array(z.object({
+		id: z.string().optional().describe('A note of the Character\'s lorebook, from read_character, to change. Leave out for a new note.'),
+		name: z.string().describe('Its title, unique in the lorebook; no "/".'),
+		keywords: z.array(z.string()).describe('Words that send the note when they come up in the conversation.'),
+		content: z.string().describe('What the model is told when the note is sent; the whole text, {{char}} and {{user}} filled in.'),
+		alwaysSent: z.boolean().optional().describe('Sent on every turn, whatever the keywords.'),
+	})).max(50).optional().describe('Lorebook notes to add or change: background the Character knows, sent when their keywords come up.'),
 })
 
 export type CharacterProposal = z.infer<typeof characterProposalSchema>
@@ -49,8 +58,21 @@ export type CharacterProposal = z.infer<typeof characterProposalSchema>
 /** What a valid proposal stored, and once the member pressed Create or Apply, when and on which Character. */
 export interface ProposalOutput {
 	name: string
+	/** Where its notes go: the Character's lorebook, or one made for them on Apply (`isNew`). */
+	lorebook?: { name: string, isNew: boolean }
 	applied?: { characterId: string, at: string }
 }
+
+/** One proposed lorebook note, checked: its keywords are the note's tags, `alwaysSent` its lorebook option `constant`. */
+export const proposedNoteSchema = z.object({
+	id: z.string().optional(),
+	name: entryNameSchema,
+	keywords: tagsSchema,
+	content: noteContentSchema,
+	alwaysSent: z.boolean().optional(),
+}).refine(note => note.keywords.length > 0 || note.alwaysSent, 'A note needs keywords, or alwaysSent, or it is never sent')
+
+export type ProposedNote = z.output<typeof proposedNoteSchema>
 
 const EMPTY: ProposedFields = { name: '', color: null, instructions: '', greetings: [], examples: '', note: '', creatorNotes: '', tags: [] }
 const fieldsSchema = characterFieldsSchema.omit({ libraryIds: true })

@@ -51,13 +51,15 @@ function webFetchLine(part: { state: string, input?: unknown, output?: unknown, 
 	return page ? `Read “${page.title || page.url}”` : `Could not read ${url}: ${(part.output as Extract<WebRead, { type: 'error' }>).message}`
 }
 
-/** "Listed your Characters", "Read Character “Mira”", while it runs "Reading a Character", or why it could not. */
+/** "Listed your Characters", "Read Character “Mira”", "Read note “Harbour”", while it runs "Reading…", or why it could not. */
 function characterToolLine(name: string, part: { state: string, output?: unknown }) {
 	const done = part.state.startsWith('output')
 	if (name === 'list_characters') return done ? 'Listed your Characters' : 'Listing your Characters'
+	const what = name === 'read_lorebook_note' ? 'a lorebook note' : 'a Character'
 	const output = (part.state === 'output-available' ? part.output : undefined) as { name?: string, error?: string } | undefined
-	if (output?.error) return `Could not read a Character: ${output.error}`
-	return output?.name ? `Read Character “${output.name}”` : done ? 'Could not read a Character' : 'Reading a Character'
+	if (output?.error) return `Could not read ${what}: ${output.error}`
+	if (output?.name) return name === 'read_lorebook_note' ? `Read lorebook note “${output.name}”` : `Read Character “${output.name}”`
+	return done ? `Could not read ${what}` : `Reading ${what}`
 }
 
 const emit = defineEmits<{
@@ -144,7 +146,7 @@ const emit = defineEmits<{
 				:streaming="streaming"
 			/>
 			<p
-				v-else-if="isToolUIPart(part) && (getToolName(part) === 'list_characters' || getToolName(part) === 'read_character')"
+				v-else-if="isToolUIPart(part) && ['list_characters', 'read_character', 'read_lorebook_note'].includes(getToolName(part))"
 				class="flex items-center gap-1.5 text-xs text-muted min-w-0"
 			>
 				<UIcon :name="part.state.startsWith('output') ? 'i-lucide-drama' : 'i-lucide-loader-circle'" :class="['size-3.5 shrink-0', !part.state.startsWith('output') && 'animate-spin']" />
