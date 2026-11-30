@@ -1,6 +1,6 @@
 # Milestone 21: content editing (the model proposes Characters)
 
-Status: 21.2 built (2026-11-30); 21.3 next. Follows `milestone-20-web-fetch.md`. No migration.
+Status: milestone 21 built (2026-11-30): 21.1, 21.2 and 21.3. Follows `milestone-20-web-fetch.md`. No migration.
 
 Goal: with a chat's "Content editing" switch on, the model can read the member's Characters and propose a new one or changes to one, with notes for its lorebook. The model never writes: each proposal is a card in the answer, and the member presses "Create" or "Apply". Off by default.
 
@@ -68,6 +68,11 @@ Built (21.2):
 - Tests: the repair (both slips, and other input left alone); notes listed and read; a note in a library the member can only read refused; a taken name, a note without keywords and a name with "/" refused; a new Character's notes to a new lorebook; Apply making the Character, the lorebook (switch on, attached) and the notes; a changed note keeping its other options. 237 tests pass.
 
 Check in Chromium (admin, dev server on Node): on DeepSeek, before the repair, asked for Odette with three notes, one answer had two calls refused as not JSON and both answers proposed the Character first and the notes in a second call. "Create" on a proposal with notes made Odette, the library "Odette lorebook" (switch on, read by her) and its three notes. In a new chat with her on one lane, "Tell me about the wreck of the Marigold" sent that lane the note "The Marigold" (its trace) and she answered from it; the lane without her got no note. Asked to change the Marigold note, both answers read her and the note and proposed the changed note; "Apply" changed its text and keywords. On OpenRouter, both answers proposed Bram with two notes in one call; "Create" made him, "Bram lorebook" and its notes. After the repair and the instructions, four DeepSeek answers (two prompts) each sent one proposal with all three notes and no refused call. Whether the repair or the instructions did it is not visible: repaired calls leave no trace. The platform was put back to DeepSeek, the chats, Characters and lorebooks deleted.
+
+Built (21.3):
+- `scripts/app-smoke.ts`: a "content editing" step per platform, in a chat of its own with the switch on. The model is asked to propose a Character with a name only this run uses, the greeting "The lamp is lit." and one note "Harbour" (keyword "harbour"). The step presses Create on the answer's last accepted proposal and checks the Character, its lorebook (switch on) and the note. It then asks for the first greeting "The fog is in.", presses Apply, and checks the greeting changed and the instructions did not. Then it deletes the chat, the Character and its lorebook. `README.md`: a "Content editing" section (what the switch does, who applies, the second switch, editors), and the step in the smoke paragraph.
+
+Live run (`scripts/app-smoke.ts`, no second member, 2026-11-30): all steps passed on both platforms. "content editing" created the Character with its note and applied the new greeting on OpenRouter (`deepseek/deepseek-v4.1-flash-1017`) and on DeepSeek (`deepseek-flash`), each with `propose_character`, `read_character`, `propose_character`. Without SECOND_SESSION the second-member steps were skipped. Images and read-aloud were also skipped (no image model, no speech on that platform). $0.0039 recorded on OpenRouter and $0.0047 on DeepSeek. The platform went back to DeepSeek, and no Character or library was left.
 
 ## 5. Ceilings
 
