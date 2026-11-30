@@ -112,6 +112,19 @@ async function refreshTitle() {
 }
 
 const messages = shallowRef<ChatMessage[]>((data.value?.messages ?? []) as ChatMessage[])
+// A Character the model proposed: the owner applies it, and the answer keeps that it was applied (milestone 21).
+provide(characterProposalsKey, {
+	canApply: isOwner,
+	async apply(messageId, toolCallId) {
+		const result = await act<{ characterId: string, parts: UIMessage['parts'] }>(`/api/v1/chats/${chatId}/messages/${messageId}/proposals/${toolCallId}`, { method: 'POST' })
+		if (!result) return null
+		messages.value = messages.value.map(entry => entry.id === messageId ? { ...entry, parts: result.parts } : entry)
+		// A new Character, or one with a new lorebook for its notes.
+		queryCache.invalidateQueries({ key: charactersQuery.key })
+		queryCache.invalidateQueries({ key: librariesQuery.key })
+		return result.characterId
+	},
+})
 // Every version's id of the answers that have several, keyed by the version shown (owner only).
 const versions = shallowRef<Record<string, string[]>>({ ...data.value?.versions })
 // Every branch's first message at the places that have several, keyed by the one shown (owner only).
@@ -608,6 +621,8 @@ onMounted(() => {
 								:mentions="mentions"
 								:web-search="settings.webSearch"
 								:images="settings.images"
+								:content-editing="settings.contentEditing"
+								:self-editing="settings.selfEditing"
 								:models="answeringModels"
 								:uploads="uploads"
 								:uploading="uploading"
@@ -620,6 +635,8 @@ onMounted(() => {
 								:memory-length="settings.memoryLength"
 								@update:web-search="chatLanes.setSettings({ webSearch: $event })"
 								@update:images="chatLanes.setSettings({ images: $event })"
+								@update:content-editing="chatLanes.setSettings({ contentEditing: $event })"
+								@update:self-editing="chatLanes.setSettings({ selfEditing: $event })"
 								@update:memory-length="chatLanes.setSettings({ memoryLength: $event ?? null })"
 								@submit="handleSubmit"
 								@stop="answers.stop()"

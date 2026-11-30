@@ -54,6 +54,9 @@ const files = defineModel<File[]>('files', { default: () => [] })
 const webSearch = defineModel<boolean | undefined>('webSearch')
 /** The chat's "Images" switch: the model may draw. */
 const images = defineModel<boolean | undefined>('images')
+/** The chat's "Content editing" switch and its "Let Characters change themselves". */
+const contentEditing = defineModel<boolean | undefined>('contentEditing')
+const selfEditing = defineModel<boolean | undefined>('selfEditing')
 /** How many messages each lane is sent; `null` is all. */
 const memoryLength = defineModel<number | null | undefined>('memoryLength')
 /** The ids of the library entries named with "@". */
@@ -269,6 +272,8 @@ function toggleExpanded() {
 				<ChatPromptMenu
 					v-model:web-search="webSearch"
 					v-model:images="images"
+					v-model:content-editing="contentEditing"
+					v-model:self-editing="selfEditing"
 					:web-search-available="models.some(model => model.webSearch)"
 					:switches="switches"
 					:open="open"

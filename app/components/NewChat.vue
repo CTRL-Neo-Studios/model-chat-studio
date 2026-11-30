@@ -238,6 +238,8 @@ const quickChats = [
 						:mentions="mentions"
 						:web-search="settings.webSearch"
 						:images="settings.images"
+						:content-editing="settings.contentEditing"
+						:self-editing="settings.selfEditing"
 						:models="answeringModels"
 						:uploads="uploads"
 						:uploading="uploading"
@@ -246,6 +248,8 @@ const quickChats = [
 						class="[view-transition-name:chat-prompt]"
 						@update:web-search="chatLanes.setSettings({ webSearch: $event })"
 						@update:images="chatLanes.setSettings({ images: $event })"
+						@update:content-editing="chatLanes.setSettings({ contentEditing: $event })"
+						@update:self-editing="chatLanes.setSettings({ selfEditing: $event })"
 						@submit="createChat(input)"
 						@command="startTemporary"
 					>

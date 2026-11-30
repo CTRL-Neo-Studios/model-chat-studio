@@ -51,6 +51,10 @@ export const chatSettingsSchema = z.object({
 	fileTools: z.boolean().optional(),
 	/** The model may draw images (`generate_image`), when an image model is set and an OpenRouter key is stored. Absent: off. */
 	images: z.boolean().optional(),
+	/** The model may read the member's Characters and propose new ones or changes, which the member applies (milestone 21). Absent: off. */
+	contentEditing: z.boolean().optional(),
+	/** With `contentEditing`: also the Characters in this chat (its lanes' and the user's). Absent: off. */
+	selfEditing: z.boolean().optional(),
 })
 
 export type ChatSettings = z.infer<typeof chatSettingsSchema>

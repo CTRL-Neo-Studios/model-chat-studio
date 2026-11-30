@@ -17,6 +17,14 @@ const FILE_TOOLS_INSTRUCTIONS = `This chat has libraries of notes and files atta
 - When the user's question may be answered by them, look: list_files shows what there is, search_files finds words in them, read_file reads one.
 - Say which files you used.`
 
+// Added only while "Content editing" is on (milestone 21).
+const CONTENT_EDITING_INSTRUCTIONS = `Content editing is on in this chat: you can read the user's Characters and propose new ones or changes.
+- list_characters shows them; read_character reads one. Read a Character before proposing changes to it.
+- propose_character proposes a new Character (leave out id) or changes to one, with its lorebook notes: put the fields, edits and notes of one Character in one call. Nothing changes until the user presses Create or Apply under your proposal: say it is waiting for them.
+- For a small change to a long text, use edits (a passage that appears once, and what replaces it) instead of sending the whole field again.
+- A Character's instructions say who it is and how it speaks, with {{char}} for its name and {{user}} for the user's. Greetings are its possible opening messages. Example dialogue is lines starting "{{user}}:" and "{{char}}:". The closing note is a short reminder sent after the conversation on every turn. Creator notes are for people, never sent to a model.
+- Its lorebook notes are background it knows (places, people, history), each sent only when one of its keywords comes up in the conversation; keep the instructions for who it is, and put details in notes. read_character lists them; read_lorebook_note reads one. Propose notes with notes in propose_character; a changed note's text is replaced whole.`
+
 interface ContextInput {
 	/** The lane's thread up to the message being answered, which is last. */
 	thread: UIMessage[]
@@ -33,6 +41,8 @@ interface ContextInput {
 	/** A group chat's paragraph (who the speaker is, who else is here): at the end of the instructions, or where the profile's `participants` block puts it. */
 	group?: string
 	webSearch: boolean
+	/** The chat's "Content editing" is on for this turn: the Character tools. */
+	contentEditing?: boolean
 	/** Messages to send after the latest summary; `null` sends them all. */
 	memoryLength: number | null
 	/** A chat with a library whose model may use the file tools. */
@@ -97,7 +107,7 @@ const PROFILE_FILES_TEXT = 'Files from the library, as the structure profile inc
  *   dialogue), at a `depth` in the conversation, or else as one user message under `lore.heading` where auto-fetched
  *   files go, ahead of them. Each is a `lore` block in the trace, which sticky and cooldown read later.
  */
-export function buildContext({ thread, systemPrompt, promptLabel = 'System prompt', examples, closingNote, aboutUser, group, webSearch, memoryLength, fileTools = false, profile, resolvePath, lore }: ContextInput) {
+export function buildContext({ thread, systemPrompt, promptLabel = 'System prompt', examples, closingNote, aboutUser, group, webSearch, contentEditing = false, memoryLength, fileTools = false, profile, resolvePath, lore }: ContextInput) {
 	const summaryIndex = thread.findLastIndex(message => message.role === 'system')
 	const summary = summaryIndex >= 0 ? thread[summaryIndex] : undefined
 	let kept = thread.slice(summaryIndex + 1)
@@ -170,7 +180,7 @@ export function buildContext({ thread, systemPrompt, promptLabel = 'System promp
 	const loreAt = (position: 'before' | 'after') => loreNotes.filter(note => note.position === position)
 	const loreText = (position: 'before' | 'after') => loreAt(position).map(note => note.text).join('\n\n')
 	const own = [systemPrompt ?? (profileSystem.length ? null : DEFAULT_INSTRUCTIONS), exampleText]
-	const rest = [...headTexts, userText, webSearch && WEB_SEARCH_INSTRUCTIONS, fileTools && FILE_TOOLS_INSTRUCTIONS, groupText]
+	const rest = [...headTexts, userText, webSearch && WEB_SEARCH_INSTRUCTIONS, contentEditing && CONTENT_EDITING_INSTRUCTIONS, fileTools && FILE_TOOLS_INSTRUCTIONS, groupText]
 	const instructions = [loreText('before'), ...own, loreText('after'), ...rest].filter(Boolean).join('\n\n')
 	const loreChars = [...loreAt('before'), ...loreAt('after')].reduce((total, note) => total + note.text.length, 0)
 	const instructionsLabel = [systemPrompt ? promptLabel : profileSystem.length ? '' : 'Default instructions', exampleText ? 'example dialogue' : '', loreChars ? 'lorebook' : '', profileSystem.length ? 'structure profile' : '', inInstructions('userCharacter') ? 'your Character' : '', inInstructions('participants') ? 'group chat' : ''].filter(Boolean).join(' + ')

@@ -17,6 +17,8 @@ import { imageSetup, makeImage } from '#server/utils/chat/images'
 import { imagesForModel, imageTool } from '#server/utils/chat/imageTool'
 import { SEARCH_RESULTS, SearchFailure, webSearchTool } from '#server/utils/chat/webSearchTool'
 import { pagesForModel, webFetchTool, withoutPageText } from '#server/utils/chat/webFetchTool'
+import { contentTools, withoutCharacterText } from '#server/utils/chat/contentTools'
+import { repairToolCall } from '#server/utils/chat/repairToolCall'
 import { searchInference, searchProviders } from '#server/utils/search/providers'
 import { getCatalog, getEndpoints, getPriceOverride, useInference } from '#server/utils/inference'
 import { buildContext, type LoreNoteSent } from '#server/utils/chat/context'
@@ -185,6 +187,9 @@ export default defineEventHandler(async (event) => {
 	const searchKey = chat.settings.webSearch && takesTools ? await searchInference(db, user.id) : null
 	const search = searchKey && (searchKey.byok || budget.budgetUsd === null || budget.spentUsd < budget.budgetUsd) ? searchKey : null
 	const webSearch = !!search
+	// Content editing (milestone 21): the chat's switch, for a model that takes tools, on the owner's own messages only,
+	// so a switch the owner turned on never opens an editor's Characters.
+	const contentEditing = !!chat.settings.contentEditing && takesTools && chat.userId === user.id
 	const prepared = platform.prepare({
 		...params, apiKey, model: model.id, providers, reasoningLevel,
 		userId: user.id, firstTurn, safetyCheck,
@@ -232,7 +237,7 @@ export default defineEventHandler(async (event) => {
 	const built = buildContext({
 		thread: history, systemPrompt: identity.systemPrompt, promptLabel: identity.promptLabel, examples: identity.examples, closingNote: identity.closingNote, aboutUser: identity.aboutUser,
 		group: group ? groupInstructions({ speaker: identity.names.char, others, user: identity.names.user }) : undefined,
-		webSearch, memoryLength: chat.settings.memoryLength ?? null, fileTools: withFileTools, profile: profileBlocks, resolvePath,
+		webSearch, contentEditing, memoryLength: chat.settings.memoryLength ?? null, fileTools: withFileTools, profile: profileBlocks, resolvePath,
 		lore: lore.length ? { heading: character ? `What ${identity.names.char} knows that bears on this conversation:` : 'Background that bears on this conversation:', notes: lore } : undefined,
 	})
 	// "@" references (and the profile's files) become the libraries' files and notes, read now, where they stand.
@@ -264,6 +269,7 @@ export default defineEventHandler(async (event) => {
 		...prepared.tools,
 		chart: chartTool,
 		...(withFileTools && fileTools(db, shelves)),
+		...(contentEditing && contentTools(db, { user, protectedIds: chat.settings.selfEditing ? [] : [...lanes.map(entry => entry.characterId), chat.userCharacterId].filter(id => id !== null) })),
 		...(search && {
 			web_search: webSearchTool({
 				userId: user.id,
@@ -299,7 +305,9 @@ export default defineEventHandler(async (event) => {
 		tools,
 		instructions: context.instructions,
 		messages: await convertToModelMessages(modelHistory, { tools }),
-		stopWhen: isStepCount(5),
+		// Changing a lorebook note takes up to four calls (list, read, read the note, propose) before the answer's text.
+		stopWhen: isStepCount(contentEditing ? 8 : 5),
+		repairToolCall,
 		// Retries rate limits and server errors until the stream starts.
 		maxRetries,
 		abortSignal: event.req.signal,
@@ -345,8 +353,8 @@ export default defineEventHandler(async (event) => {
 				try {
 					const usage = await recordUsage('chat', model.id, steps, price)
 					const stored = metadata(finishReason)
-					// A page read keeps its address and title, not its text (milestone 20).
-					const parts = stored.refused ? [{ type: 'text' as const, text: REFUSAL }] : withoutPageText(responseMessage.parts)
+					// A page read keeps its address and title, not its text (milestone 20); a Character read, its name (21).
+					const parts = stored.refused ? [{ type: 'text' as const, text: REFUSAL }] : withoutCharacterText(withoutPageText(responseMessage.parts))
 					// A stopped answer becomes the shown version unless the member chose to keep the earlier one.
 					const keepPrevious = isAborted && userPreferencesSchema.parse(user.preferences).stoppedRegenerate === 'keep-previous'
 					const saved = parts.length > 0

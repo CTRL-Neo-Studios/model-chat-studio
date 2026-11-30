@@ -6,7 +6,8 @@
 // Per platform: a plain turn, an image and a PDF, a regenerate, switching to the earlier version and a branch from
 // the first message, two models answering one message at once, a library note found and read with the file tools,
 // a lorebook note that reaches only its Character's lane once an answer names its keyword (and the Character's card
-// exported and imported again), a group round in the order the message asks for, a chat started in a folder whose
+// exported and imported again), a Character with a lorebook note proposed by the model and created, then its greeting
+// changed and applied ("Content editing"), a group round in the order the message asks for, a chat started in a folder whose
 // defaults are a group (the second speaker reads the first one's chart), a message refused after an older tip and
 // answered after the tip, dictation, a piece read aloud in the platform's default voice, an image drawn by the
 // model's tool call and one by `/image` (each about $0.01, once an image model is set), the chat exported with its
@@ -241,6 +242,47 @@ try {
 			}
 			finally {
 				for (const id of made.chats) await api('DELETE', `/chats/${id}`)
+				for (const id of made.characters) await api('DELETE', `/characters/${id}`)
+				for (const id of made.libraries) await api('DELETE', `/libraries/${id}`)
+			}
+		})
+
+		await step('content editing', async () => {
+			// The model proposes a Character with one lorebook note and "Create" makes both; then a new first greeting,
+			// applied. The name is this run's, so an earlier run's leftovers cannot answer for it.
+			const name = `Smoke Keeper ${Date.now().toString(36)}`
+			const editChat = crypto.randomUUID()
+			const made: { characters: string[], libraries: string[] } = { characters: [], libraries: [] }
+			/** Presses Create or Apply under the answer's last proposal that was accepted. */
+			const applyLast = async (answer: Turn) => {
+				const { messages } = await api<{ messages: { id: string, parts: { type: string, toolCallId?: string, state?: string, output?: { error?: string } }[] }[] }>('GET', `/chats/${editChat}`)
+				const proposal = messages.find(message => message.id === answer.messageId)?.parts.findLast(part => part.type === 'tool-propose_character' && part.state === 'output-available' && !part.output?.error)
+				if (!proposal) throw new Error(`no proposal: tools ${answer.tools.join(', ') || 'none'}; ${summary(answer)}`)
+				return (await api<{ characterId: string }>('POST', `/chats/${editChat}/messages/${answer.messageId}/proposals/${proposal.toolCallId}`)).characterId
+			}
+			try {
+				await api('POST', '/chats', { id: editChat, models: [{ modelId: model.id }], settings: { contentEditing: true }, message: { id: crypto.randomUUID(), role: 'user', parts: [{ type: 'text', text: `Use propose_character once to propose a new Character named "${name}": one sentence of instructions, the single greeting "The lamp is lit.", and one lorebook note named "Harbour" with the keyword "harbour" and the text "The harbour freezes in winter." Then reply "proposed".` }] } })
+				const editLane = (await api<{ models: { id: string }[] }>('GET', `/chats/${editChat}`)).models[0]!.id
+				const proposed = await turn(editChat, editLane, { trigger: 'regenerate-message' })
+				const characterId = await applyLast(proposed)
+				made.characters.push(characterId)
+				const created = (await api<{ id: string, name: string, instructions: string, greetings: string[], libraryIds: string[] }[]>('GET', '/characters')).find(character => character.id === characterId)
+				made.libraries.push(...created?.libraryIds ?? [])
+				const [lorebookId] = created?.libraryIds ?? []
+				const lorebook = lorebookId && (await api<{ lorebook: { on: boolean } | null }>('GET', `/libraries/${lorebookId}`)).lorebook
+				const notes = lorebookId ? await api<{ name: string, tags: string[] }[]>('GET', `/libraries/${lorebookId}/entries`) : []
+				if (created?.name !== name || !/lamp is lit/i.test(created.greetings[0] ?? '') || !lorebook || !lorebook.on || notes.map(note => `${note.name}:${note.tags.join()}`).join() !== 'Harbour:harbour') {
+					throw new Error(`Create made ${JSON.stringify({ name: created?.name, greetings: created?.greetings, lorebook, notes })}`)
+				}
+
+				const changed = await turn(editChat, editLane, { trigger: 'submit-message', message: { id: crypto.randomUUID(), role: 'user', parts: [{ type: 'text', text: `Use propose_character to change the first greeting of "${name}" (id ${characterId}) to "The fog is in." Change nothing else, then reply "proposed".` }] } })
+				await applyLast(changed)
+				const after = (await api<{ id: string, instructions: string, greetings: string[] }[]>('GET', '/characters')).find(character => character.id === characterId)
+				if (!/fog is in/i.test(after?.greetings[0] ?? '') || after?.instructions !== created.instructions) throw new Error(`Apply left ${JSON.stringify({ greetings: after?.greetings, instructionsKept: after?.instructions === created.instructions })}`)
+				return `created "${name}" with its lorebook note; then its greeting "${after.greetings[0]}"; tools ${[...proposed.tools, ...changed.tools].join(', ')}`
+			}
+			finally {
+				await api('DELETE', `/chats/${editChat}`)
 				for (const id of made.characters) await api('DELETE', `/characters/${id}`)
 				for (const id of made.libraries) await api('DELETE', `/libraries/${id}`)
 			}
