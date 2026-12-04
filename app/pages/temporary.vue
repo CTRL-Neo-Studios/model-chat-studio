@@ -18,6 +18,8 @@ function discard() {
 	const id = chatId.value
 	if (!id || kept.value) return
 	chatId.value = null
+	// An answer still being written is stopped first (milestone 22).
+	stopChatSession(id)
 	fetch(`/api/v1/chats/${id}`, { method: 'DELETE', keepalive: true, headers: { [headerName]: csrf } }).catch(() => {})
 }
 

@@ -155,6 +155,7 @@ function prefetchChat(event: Event) {
 				>{{ item.label }}</span>
 			</template>
 			<template #item-trailing="{ item, ui }">
+				<UIcon v-if="item.kind === 'chat' && liveChatIds.includes(item.id)" name="i-lucide-loader-circle" class="size-3.5 shrink-0 animate-spin text-dimmed" aria-label="Writing an answer" />
 				<UIcon v-if="isPinned(item.kind === 'folder' ? 'chatFolder' : 'chat', item.id)" name="i-lucide-pin" class="size-3 shrink-0 text-dimmed" aria-label="Pinned" />
 				<UIcon v-if="item.children?.length" name="i-lucide-chevron-down" :class="ui.linkTrailingIcon()" />
 				<UDropdownMenu :items="item.kind === 'folder' ? folderActions(folderOf(item.id)!) : chatActions(item as { id: string, label: string })" :content="{ align: 'end' }">
@@ -181,6 +182,13 @@ function prefetchChat(event: Event) {
 					linkTrailing: 'translate-x-full group-hover:translate-x-0 group-has-data-[state=open]:translate-x-0 transition-transform ms-0 absolute inset-e-px',
 				}"
 			>
+				<!-- An answer being written in this chat, wherever the member is (milestone 22). -->
+				<template #chat-label="{ item }">
+					<span class="flex items-center gap-1.5 min-w-0">
+						<span class="truncate">{{ item.label }}</span>
+						<UIcon v-if="liveChatIds.includes(String(item.id))" name="i-lucide-loader-circle" class="size-3.5 shrink-0 animate-spin text-dimmed" aria-label="Writing an answer" />
+					</span>
+				</template>
 				<template #chat-trailing="{ item }">
 					<UDropdownMenu :items="chatActions(item as { id: string, label: string })" :content="{ align: 'end' }">
 						<UButton

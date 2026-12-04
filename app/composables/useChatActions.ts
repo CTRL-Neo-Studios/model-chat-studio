@@ -47,6 +47,8 @@ export function useChatActions() {
 
 	async function deleteChat(id: string): Promise<boolean> {
 		if (!await deleteModal.open().result) return false
+		// An answer still being written in it is stopped first (milestone 22).
+		stopChatSession(id)
 
 		// Gone from the list at once; it comes back if the server refuses.
 		const snapshot = queryCache.getQueryData(chatsQuery.key)
