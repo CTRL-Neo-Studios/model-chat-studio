@@ -58,7 +58,9 @@ function makeSession(chatId: string): ChatSession {
 	// The server names the chat at the end of the first answer.
 	async function refreshTitle() {
 		if (queryCache.getQueryData(key)?.title) return
-		await queryCache.invalidateQueries({ key: chatsQuery.key, exact: true })
+		// Fetched, not invalidated: while no page shows the list (the answer ended on another page), invalidating it
+		// does not read it again.
+		await queryCache.fetch(queryCache.ensure(chatsQuery))
 		const named = queryCache.getQueryData(chatsQuery.key)?.find(chat => chat.id === chatId)?.title
 		const chat = queryCache.getQueryData(key)
 		if (named && chat) queryCache.setQueryData(key, { ...chat, title: named })

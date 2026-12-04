@@ -1,6 +1,6 @@
 # Milestone 22: an answer keeps showing when you leave the chat and come back
 
-Status: planned (2026-12-04), not built. Follows `milestone-21-content-editing.md`. No migration, no server change.
+Status: 22.1 built (2026-12-04). Follows `milestone-21-content-editing.md`. No migration, no server change.
 
 Goal: a member who opens another page of the app while an answer is being written comes back to that answer still being written, live, with Stop; or to the finished answer. Today they come back to a frozen piece of it that looks stopped.
 
@@ -54,9 +54,43 @@ Cause: the chat's live state (its messages, versions and the answers being writt
 
 No smoke step: the smoke run drives the API, which does not change.
 
+Built (22.1):
+- `app/composables/useChatSession.ts`: one session per chat in a module-level record (`shallowRef`), made in a detached `effectScope`: `messages`, `versions`, `branches`, `authors`, the `useLaneAnswers` instance, `movedOn` (a message handed back while no page shows the chat), and the watcher that copies the thread to the cached chat. `useChatSession(chatId)` takes the chat's session or makes one from the cache and counts the page; when the page closes the session is dropped, unless an answer is being written, then once it ends. On the server a session is the page's only. `liveChatIds` and `stopChatSession(id)` as planned. What the answers need is read from the cache: the member's `stoppedRegenerate` preference (`meQuery`), whether the chat is a group, the title.
+- `ChatView` takes the thread and `answers` from the session. Its `writeBack` keeps the fields set on the page (visibility, people, settings, models). `movedOn` is handed back by whichever page shows the chat, and the first-answer start skips a chat already being answered. `SidebarChats.vue`: a spinner on chats in `liveChatIds`, in the tree (beside the pin) and in the date list (after the title). `useChatActions.deleteChat` and `temporary.vue`'s `discard` call `stopChatSession` first.
+- Found on the way: an answer that ended while the member was on a page without the chat list (Content) left the chat titled "Untitled" until a reload. Invalidating the list does not read it again while nothing shows it, so the session fetches it (`queryCache.fetch(queryCache.ensure(chatsQuery))`).
+- Environment, not code: this session can no longer list `~/Documents` (macOS privacy, `EPERM`). Nuxt's default `ignore` has `/vendor`, which makes Nitro's route scan crawl from `/` through `~/Documents`, so it found no server routes: the dev server answered 404 on every `/api/v1` route and the typecheck lost every route type (713 errors in files not touched). Started from the member's terminal it works if that terminal may read `~/Documents`. The checks here ran on an APFS clone of the repository in `/tmp` (`cp -Rc`), kept in step with `rsync`: there the typecheck passes with all 90 routes.
+- No new tests: the session is browser state over the stream, which the checks below exercise; `useLaneAnswers` is unchanged.
+
+Check in Chromium (admin, the clone's dev server on Node, two models), every case of section 5:
+- (1) DeepSeek and OpenRouter: left for Content mid-answer, back after 3 s. Both answers were live with Stop and grew (3,782 to 6,318 characters on the page in 2.5 s), then ended with their footers; one answer per lane saved, attempt 1, no versions.
+- (2) Left until the answers ended (DeepSeek on the home page, OpenRouter on Content), then came back: the finished answers with their footers, the saved text on the page, and the chat's title.
+- (3) On the home page while away, the chat's row had the spinner; it went once the answers ended.
+- (4) Stop on both after coming back: they stopped where they were, stayed so, and both were saved.
+- (5) A new chat left as soon as its answers started, reopened with Back: two answers, attempt 1, no versions.
+- (6) A group chat (Designer, Engineer) left while the Designer wrote: back mid-round, the Designer had Stop and the Engineer "Answers after the ones above". Left again: the Engineer answered while away, and both were saved in order.
+- (7) Deleted from the sidebar while writing: the chat is gone (404), no spinner, only the "Chat deleted" toast, no error.
+- (8) A temporary chat left for Content mid-answer: deleted on the server (404), no spinner left on the home page.
+- (9) Chat B opened while chat A wrote: B had no Stop and none of A's text, A's row had the spinner, and opening A showed it live.
+- (10) A reload mid-answer on a later message: nothing running after it, both answers saved as far as they had got (reasoning only, as they were). On a new chat's first message it started the answers again; fixed below.
+The platform was put back to DeepSeek and the 16 test chats deleted.
+
+Fixed after 22.1 (2026-12-04, asked): a reload while a new chat's first answers were being written started them again beside the stopped ones (two paid runs, two versions). This came before this milestone: the history entry kept "answer on arrival", and the reloaded page was read before the server saved the stopped answers.
+- `ChatView` clears that mark (`history.replaceState`) as it starts the first answers, so a reload or Back never starts them twice.
+- A dead end this would leave: a reload before any part arrived saves nothing, and the message had no answer and nothing to press. Under the last message of a chat that is not a group, each model that is on and has no answer, with none being written, now shows "No answer." and "Answer" (`Answer.vue`, from `slotsFor`; only for those who may write, and only once the page is mounted, so a new chat does not flash it before its answers start).
+- The answers a reload stopped are saved just after the reloaded page was read, so it read "No answer" for both until the next visit. On opening, when the last message shows such a lane, the page reads the chat once more after 1.5 s (`takeIn(true)`).
+- Checked in Chromium (the `/tmp` clone, DeepSeek, two models):
+  - A reload while the first answers wrote showed "No answer" for half a second, then the two stopped answers (attempt 1, no versions), with nothing running.
+  - A reload right after sending, before the page had started anything: the reloaded page started them once (attempt 1 each, no versions).
+  - Stopped before any part, then reloaded: "No answer" and "Answer" on both; "Answer" wrote them once.
+  - "No answer" never showed while a first answer or a later message streamed (polled every 150 ms).
+  - Back before the first text: still one run.
+- Typecheck (clone) and lint pass. The 7 test chats were deleted.
+
 ## 6. Ceilings
 
 - A refresh, or closing the tab, still stops the answer (decided). Finishing on the server regardless needs the server to write without a listener, a route for Stop, and a way for the reloaded page to find the answer.
 - Another tab or device does not see an answer being written, only the saved one.
 - An answer that ends while the member is elsewhere gives no notice beyond the spinner going.
 - Sessions live in the browser tab's memory: one per chat with an answer being written, dropped when it ends.
+- The reloaded page reads the chat once more 1.5 s after it opens to find answers the reload stopped. A save slower than that shows "No answer" with "Answer" until the next visit; "Answer" then adds a version beside the stopped one.
+- "Answer" also shows under the last message for a model turned on after that message was answered.

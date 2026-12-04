@@ -71,6 +71,11 @@ const { loggedIn } = useUserSession()
 			<p v-else-if="queued && !message" class="py-1 text-sm text-muted">
 				Answers after the ones above
 			</p>
+			<!-- No answer and none coming: e.g. a reload stopped it before anything was saved. -->
+			<div v-else-if="!message && !pending" class="flex items-center gap-2 py-1 text-sm text-muted">
+				<span>No answer.</span>
+				<UButton v-if="canWrite && regenerable" label="Answer" icon="i-lucide-play" size="xs" color="neutral" variant="soft" @click="emit('regenerate')" />
+			</div>
 
 			<ChatMessageContent
 				v-if="message"

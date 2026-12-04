@@ -205,10 +205,12 @@ async function runCommand(kind: PromptCommand['kind']) {
 	})
 }
 
+const mounted = useMounted()
+
 /**
- * One answer slot per lane that answered (or is answering) the question, then answers of removed lanes. In a group
- * chat, in speaking order: the round's `speakers` (those still waiting included), then answers given since, as they
- * arrived.
+ * One answer slot per lane that answered (or is answering) the question, then answers of removed lanes; under the
+ * last message, also one for each lane on that has no answer and none coming. In a group chat, in speaking order: the
+ * round's `speakers` (those still waiting included), then answers given since, as they arrived.
  */
 function slotsFor(questionId: string) {
 	const speakers = group.value ? messages.value.find(message => message.id === questionId)?.metadata?.speakers ?? [] : []
@@ -225,7 +227,10 @@ function slotsFor(questionId: string) {
 	const byLane = (lane: (typeof lanes.value)[number]) => {
 		const message = given.find(answer => answer.chatModelId === lane.id)
 		const pending = answers.pending.value[answers.keyOf(questionId, lane.id)]
-		return message || pending ? [{ key: lane.id, lane, message, pending, label: message?.metadata?.lane ?? { name: laneName(lane), color: laneColor(lane) } }] : []
+		// A lane on that has no answer to the last message, and none coming (separate chats; a group chat has "Answer").
+		// Not before the page is mounted: a new chat starts its answers then.
+		const unanswered = mounted.value && !group.value && canWrite.value && lane.enabled && questionId === lastQuestion.value?.id && !answers.busy.value
+		return message || pending || unanswered ? [{ key: lane.id, lane, message, pending, label: message?.metadata?.lane ?? { name: laneName(lane), color: laneColor(lane) } }] : []
 	}
 	const slots = (group.value ? lanes.value.toSorted((a, b) => place(a.id) - place(b.id) || arrived(a.id) - arrived(b.id)) : lanes.value).flatMap(byLane)
 	const ordered = group.value ? given.toSorted((a, b) => place(a.chatModelId) - place(b.chatModelId)) : given
@@ -434,6 +439,15 @@ onMounted(() => {
 	const [first] = asked
 	if (isOwner.value && asked.length === 1 && first && props.firstAnswer && !answers.busy.value && !messages.value.some(message => message.parentId === first.id)) {
 		answers.regenerateAll(first, roundOrder(first.parts))
+		// The history entry keeps the mark, which a reload or Back would read again and answer a second time: once
+		// started, the answers are the page's to show, and a lane left with none offers "Answer".
+		history.replaceState({ ...history.state, firstAnswer: false }, '')
+	}
+	// A reload stops the answers being written, and the server saves them just after this page was read: read the
+	// chat once more when the last message shows a lane without an answer.
+	// ponytail: one read after 1.5 s; a slower save shows on the next visit.
+	else if (lastQuestion.value && slotsFor(lastQuestion.value.id).some(slot => !slot.message && !slot.pending)) {
+		setTimeout(() => takeIn(true), 1500)
 	}
 })
 </script>
