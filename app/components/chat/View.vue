@@ -89,8 +89,8 @@ useHead({ title: () => title.value || 'Chat' })
 const { data: votesData } = useQuery(() => ({ ...chatVotesQuery(chatId), enabled: import.meta.client && canWrite.value }))
 const votes = computed(() => votesData.value ?? [])
 
-// The member's preferences; until they load, the server's defaults apply.
-const { data: me } = useQuery(() => ({ ...meQuery, enabled: import.meta.client && canWrite.value }))
+// The member's preferences, which the session reads from the cache; until they load, the server's defaults apply.
+useQuery(() => ({ ...meQuery, enabled: import.meta.client && canWrite.value }))
 
 const chatLanes = useChatLanes(data.value ?? undefined)
 const { lanes, enabledLanes, settings, laneModel, laneName, laneColor, laneAvatar } = chatLanes
@@ -102,16 +102,9 @@ const mentions = computed(() => [...participants.items.value, ...libraryMentions
 const input = ref('')
 const { uploads, promptFiles, uploading, parts: fileParts, clear: clearFiles } = usePromptUploads(chatId)
 
-// The server names the chat at the end of the first answer.
-async function refreshTitle() {
-	if (title.value) return
-	await queryCache.invalidateQueries({ key: chatsQuery.key, exact: true })
-	const named = queryCache.getQueryData(chatsQuery.key)?.find(chat => chat.id === chatId)?.title
-	const chat = queryCache.getQueryData(chatQuery(chatId).key)
-	if (named && chat) queryCache.setQueryData(chatQuery(chatId).key, { ...chat, title: named })
-}
-
-const messages = shallowRef<ChatMessage[]>((data.value?.messages ?? []) as ChatMessage[])
+// The thread and its answers being written outlive this page while an answer is being written (milestone 22):
+// leaving and coming back shows the answer as it is, live.
+const { messages, versions, branches, authors, answers, movedOn } = useChatSession(chatId)
 // A Character the model proposed: the owner applies it, and the answer keeps that it was applied (milestone 21).
 provide(characterProposalsKey, {
 	canApply: isOwner,
@@ -125,27 +118,11 @@ provide(characterProposalsKey, {
 		return result.characterId
 	},
 })
-// Every version's id of the answers that have several, keyed by the version shown (owner only).
-const versions = shallowRef<Record<string, string[]>>({ ...data.value?.versions })
-// Every branch's first message at the places that have several, keyed by the one shown (owner only).
-const branches = shallowRef<Record<string, string[]>>({ ...data.value?.branches })
-// Who sent the user messages, by id (milestone 11). A message sent from this page has no sender yet: it is the reader's.
-const authors = shallowRef<Record<string, { name: string, avatarUrl: string | null }>>({ ...data.value?.authors })
 const { user: reader } = useUserSession()
 const senderOf = (message: ChatMessage) => message.userId ?? reader.value?.id ?? ''
 const authorOf = (message: ChatMessage) => authors.value[senderOf(message)] ?? (senderOf(message) === reader.value?.id ? { name: reader.value?.name || reader.value?.username || 'You', avatarUrl: reader.value?.avatar ?? null } : { name: 'Someone', avatarUrl: null })
 // Names on messages only once more than one person writes in the branch shown.
 const severalAuthors = computed(() => Object.keys(Object.fromEntries(messages.value.flatMap(message => message.role === 'user' ? [[senderOf(message), true]] : []))).length > 1)
-const answers = useLaneAnswers(chatId, messages, {
-	onAnswered: refreshTitle,
-	keepPreviousOnStop: () => (me.value?.preferences.stoppedRegenerate ?? 'keep-previous') === 'keep-previous',
-	inTurn: () => group.value,
-	onVersion: (previousId, id) => {
-		const { [previousId]: list, ...rest } = versions.value
-		versions.value = { ...rest, [id]: [...(list ?? [previousId]), id] }
-	},
-	onMovedOn: question => handBack(question),
-})
 
 // The memory slider's range: the longest lane thread after its latest summary, in messages that count. A group
 // chat has one thread, every answer in it.
@@ -155,7 +132,8 @@ const memoryMax = computed(() => Math.max(1, ...lanes.value.map((lane) => {
 	return thread.length - (thread.findLastIndex(message => message.role === 'system') + 1)
 })))
 
-// The cached chat follows this page, so coming back to it shows it as it is now, without a refetch.
+// The cached chat follows this page's setup (the session keeps it following the thread), so coming back to the
+// chat shows it as it is now, without a refetch.
 function writeBack() {
 	const key = chatQuery(chatId).key
 	const chat = queryCache.getQueryData(key)
@@ -166,13 +144,8 @@ function writeBack() {
 		sharedWith: sharedWith.value,
 		settings: settings.value,
 		models: lanes.value as typeof chat.models,
-		messages: messages.value as typeof chat.messages,
-		versions: versions.value,
-		branches: branches.value,
-		authors: authors.value,
 	})
 }
-watch([messages, versions, branches, authors], writeBack)
 watch([visibility, sharedWith, settings, lanes], writeBack, { deep: true })
 
 /**
@@ -382,6 +355,12 @@ function handBack(question: ChatMessage) {
 	toast.add({ title: 'The chat moved on', description: 'Someone else wrote in it meanwhile. Your message is back in the prompt to send again.', icon: 'i-lucide-git-merge', color: 'warning' })
 	takeIn(true)
 }
+// A message refused while no page showed the chat waits in the session for this one.
+watch(movedOn, (question) => {
+	if (!question) return
+	movedOn.value = null
+	handBack(question)
+}, { immediate: true })
 
 const deleteModal = useOverlay().create(LazyModalConfirm)
 
@@ -449,11 +428,11 @@ async function vote(message: UIMessage, isUpvoted: boolean) {
 }
 
 // A chat just created arrives with only its first message (and its Characters' greetings): every model answers it.
-// Coming back to it later does not, even when its cached copy still has one message.
+// Coming back to it later does not, even when its cached copy still has one message, nor while it is being answered.
 onMounted(() => {
 	const asked = messages.value.filter(message => message.role === 'user')
 	const [first] = asked
-	if (isOwner.value && asked.length === 1 && first && props.firstAnswer && !messages.value.some(message => message.parentId === first.id)) {
+	if (isOwner.value && asked.length === 1 && first && props.firstAnswer && !answers.busy.value && !messages.value.some(message => message.parentId === first.id)) {
 		answers.regenerateAll(first, roundOrder(first.parts))
 	}
 })
