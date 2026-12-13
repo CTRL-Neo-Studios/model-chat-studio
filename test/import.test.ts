@@ -1,5 +1,5 @@
 import { beforeEach, expect, test } from 'bun:test'
-import { asc, eq } from 'drizzle-orm'
+import { and, asc, eq, isNull } from 'drizzle-orm'
 import type { UIMessage } from 'ai'
 import * as schema from '../server/db/schema'
 import { applyTurnTrigger, branchMessage, saveAnswer, type TurnRequest } from '../server/utils/chat/turns'
@@ -106,9 +106,6 @@ test('a file over the limits, or one that does not hold together, is refused, an
 	const before = await chats()
 	const attempt = (changed: ChatFile) => importChat(db, { userId: otherId, file: changed, folderId: null, offered, ...store })
 
-	const tooLong = structuredClone(file)
-	tooLong.messages[0]!.parts.push({ type: 'text', text: 'x'.repeat(100_001) })
-	await expect(attempt(tooLong)).rejects.toMatchObject({ status: 400 })
 	const forward = structuredClone(file)
 	forward.messages[1]!.parentId = forward.messages.at(-1)!.id
 	await expect(attempt(forward)).rejects.toMatchObject({ status: 400, message: expect.stringContaining('follows one that is not before it') })
@@ -121,6 +118,15 @@ test('a file over the limits, or one that does not hold together, is refused, an
 
 	const many = { ...file, messages: Array.from({ length: 5_001 }, (_, index) => ({ ...file.messages[0]!, id: `m${index}`, parentId: null })) }
 	expect(() => readChatFile(JSON.stringify(many))).toThrow(expect.objectContaining({ status: 400 }))
+})
+
+test('a long paste imports whole; only a part over the limit is left out', async () => {
+	const file = await exportedChat()
+	file.messages[0]!.parts.push({ type: 'text', text: 'x'.repeat(600_000) }, { type: 'text', text: 'y'.repeat(5_000_001) })
+	const { chatId, notes } = await importChat(db, { userId: otherId, file, folderId: null, offered, ...store })
+	const [first] = await db.select().from(schema.message).where(and(eq(schema.message.chatId, chatId), isNull(schema.message.parentId)))
+	expect(first!.parts.some(part => part.type === 'text' && part.text.length === 600_000)).toBe(true)
+	expect(notes).toContain('a part too large to import was left out')
 })
 
 test('a file that is not a chat file is refused', () => {
