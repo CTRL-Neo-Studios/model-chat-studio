@@ -92,21 +92,24 @@ export function useChatActions() {
 		const form = new FormData()
 		form.append('file', file)
 		if (importFolder) form.append('folderId', importFolder)
-		try {
+		// One toast from the moment the file is picked: a large file takes a while to upload and import.
+		await toast.promise((async () => {
 			const imported = await $fetch<{ id: string, notes: string[] }>('/api/v1/chats/import', { method: 'POST', headers: { [headerName]: csrf }, body: form })
 			await queryCache.invalidateQueries({ key: chatsQuery.key, exact: true })
 			await navigateTo(`/chat/${imported.id}`)
-			toast.add({
+			return imported
+		})(), {
+			// Not closable: a closed toast would hide the outcome.
+			loading: { title: 'Importing the chat…', description: file.name, close: false },
+			success: imported => ({
 				title: 'Chat imported',
 				description: imported.notes.length ? imported.notes.join('. ').concat('.').replace(/^./, letter => letter.toUpperCase()) : undefined,
 				icon: 'i-lucide-file-up',
 				color: imported.notes.length ? 'warning' : 'success',
 				duration: imported.notes.length ? 15_000 : undefined,
-			})
-		}
-		catch (error) {
-			toast.add({ title: 'The chat could not be imported', description: serverMessage(error), icon: 'i-lucide-alert-circle', color: 'error' })
-		}
+			}),
+			error: error => ({ title: 'The chat could not be imported', description: serverMessage(error), icon: 'i-lucide-alert-circle', color: 'error' }),
+		}).catch(() => {})
 	})
 
 	return { renameChat, deleteChat, exportChat, importChat }

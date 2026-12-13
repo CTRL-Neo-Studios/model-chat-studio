@@ -11,9 +11,9 @@ import { isOpenrouterExport, openrouterToChatFile } from './importers/openrouter
 
 /** The most one attachment may weigh, as for uploads. */
 const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
-/** A user message's text, as for sent messages; an answer's parts may be longer. */
-const MAX_USER_TEXT = 100_000
-const MAX_PART_JSON = 500_000
+// The most one part may hold, whoever wrote it: an imported chat may have pastes longer than the prompt takes (each
+// then sent in full on every turn). The whole file stays within CHAT_FILE_LIMITS.
+const MAX_PART_JSON = 5_000_000
 
 // The parts import takes, each checked for what the app reads from it; their other fields stay as they are, so the
 // next turn sends what the original chat would (a reasoning part's provider data, for one).
@@ -94,7 +94,7 @@ function checkShape(file: ChatFile) {
 }
 
 /** A part as stored, checked; `null` leaves it out. Files and drawn images point at their new files. */
-function importPart(part: ChatFileMessage['parts'][number], role: ChatFileMessage['role'], files: Record<string, { id: string, mediaType: string } | string>, notes: Notes): ChatFileMessage['parts'][number] | null {
+function importPart(part: ChatFileMessage['parts'][number], files: Record<string, { id: string, mediaType: string } | string>, notes: Notes): ChatFileMessage['parts'][number] | null {
 	if (JSON.stringify(part).length > MAX_PART_JSON) {
 		noted(notes, 'a part too large to import was left out')
 		return null
@@ -106,7 +106,6 @@ function importPart(part: ChatFileMessage['parts'][number], role: ChatFileMessag
 		return null
 	}
 	const value = checked.data as Record<string, unknown> & { type: string }
-	if (value.type === 'text' && role === 'user' && (value.text as string).length > MAX_USER_TEXT) throw createError({ status: 400, statusText: `A message's text is longer than ${MAX_USER_TEXT.toLocaleString('en-US')} characters` })
 	// Libraries do not come with a chat: an "@" pick stays as its name.
 	if (value.type === 'data-reference') return { type: 'text', text: `@${(value.data as { name: string }).name}` }
 	if (value.type === 'file') {
@@ -208,7 +207,7 @@ export async function importChat(db: Db, input: {
 		}
 		const firstUse: Record<string, string> = {}
 		const messages = file.messages.map((message) => {
-			const parts = message.parts.flatMap(part => importPart(part, message.role, files as Record<string, { id: string, mediaType: string } | string>, notes) ?? [])
+			const parts = message.parts.flatMap(part => importPart(part, files as Record<string, { id: string, mediaType: string } | string>, notes) ?? [])
 			for (const part of message.parts) {
 				const fileId = part.type === 'file' ? FILE_URL_PATTERN.exec(String(part.url))?.[1] : part.type === 'tool-generate_image' ? (part.output as { fileId?: string } | undefined)?.fileId : undefined
 				if (fileId && !firstUse[fileId]) firstUse[fileId] = messageIds[message.id]!
